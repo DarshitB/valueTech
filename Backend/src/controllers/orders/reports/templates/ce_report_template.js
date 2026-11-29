@@ -994,13 +994,13 @@ body.single-page{
         </tr>
         <tr>
             <td>NO OF PHOTOGRAPH:</td>
-            <td colspan="3">${formData.no_of_photograph} PHOTOS</td>
+            <td colspan="3">${String(formData.no_of_photograph || "").toUpperCase().trim() === "NOT APPLICABLE" ? "NOT APPLICABLE" : `${formData.no_of_photograph} PHOTOS`}</td>
             <th rowspan="2" colspan="2">AMOUNT IN WORDS :- ${formData.amount_in_words
         }</th>
         </tr>
         <tr>
             <td>NO OF COLLAGE:</td>
-            <td colspan="3">${formData.no_of_collage} COLLAGE</td>
+            <td colspan="3">${String(formData.no_of_collage || "").toUpperCase().trim() === "NOT APPLICABLE" ? "NOT APPLICABLE" : `${formData.no_of_collage} COLLAGE`}</td>
         </tr>
         <tr>
             <td>VALUER COMMENTS/REMARKS:</td>
@@ -1022,8 +1022,10 @@ body.single-page{
             <td>DECLARATION:</td>
             <td colspan="5" style="text-transform: none;text-align: left;">
                 The aforesaid ${extraData.cat} / ${extraData.subCat
-        } ${extraData.childCat} inspected by us & found in ${formData.declaration
-        } on the date of my inspection.This Report issued for ${formData.valuation_purpose
+        } ${extraData.childCat} ${String(formData.valuation_purpose || "").toUpperCase().trim() === "FINANCIAL USAGE / DESKTOP VALUATION"
+            ? "inspected by us as per provided documents only. "
+            : `inspected by us & found in ${formData.declaration} on the date of my inspection.`
+        }This Report issued for ${formData.valuation_purpose
         } ${formData.valuation_purpose == "REPO PURPOSE" ? "(REPO)" : ""} of ${extraData.bank_name}, ${extraData.branch_name}, ${extraData.state_name
         } Only.
             </td>

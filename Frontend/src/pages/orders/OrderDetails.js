@@ -354,13 +354,13 @@ function OrderDetails() {
     assetIdentificationNumber: "",
     comments: "PLEASE FIND ATTACHED",
     regards: "",
-    mail_attachment: false,
+    mail_attachment: true,
     public_link_with_image: false,
-    all_documents_in_one: false,
-    collage_compress: false,
+    all_documents_in_one: true,
+    collage_compress: true,
     show_table: false,
     show_qrcode: false,
-    srNo: 1,
+    srNo: "1",
   });
 
   // Track removed documents (by ID) - documents user removes from mail attachments
@@ -592,22 +592,29 @@ function OrderDetails() {
               ? String(row.comments)
               : "PLEASE FIND ATTACHED",
             regards: prev.regards,
-            mail_attachment: Boolean(row.mail_attachment),
-            public_link_with_image: Boolean(row.public_link_with_image),
-            all_documents_in_one: Boolean(row.all_documents_in_one),
-            collage_compress: Boolean(row.collage_compress),
-            show_table: row.show_table !== undefined ? Boolean(row.show_table) : false,
+            mail_attachment: true,
+            public_link_with_image: false,
+            all_documents_in_one: true,
+            collage_compress: true,
+            show_table: false,
             show_qrcode: row.show_qrcode !== undefined ? Boolean(row.show_qrcode) : false,
-            srNo: Number.isFinite(savedSrNo) && savedSrNo > 0 ? savedSrNo : 1,
+            srNo:
+              Number.isFinite(savedSrNo) && savedSrNo > 0
+                ? String(savedSrNo)
+                : "1",
           }));
         } else {
           // No last-mail row yet: keep current defaults (Sr No 1, empty customer/asset → report auto-fill still works)
           setMailFormData((prev) => ({
             ...prev,
             comments: "PLEASE FIND ATTACHED",
+            mail_attachment: true,
+            public_link_with_image: false,
+            all_documents_in_one: true,
+            collage_compress: true,
             show_table: false,
             show_qrcode: false,
-            srNo: 1,
+            srNo: "1",
             customerName: "",
             assetIdentificationNumber: "",
           }));
@@ -618,9 +625,13 @@ function OrderDetails() {
           setMailFormData((prev) => ({
             ...prev,
             comments: "PLEASE FIND ATTACHED",
+            mail_attachment: true,
+            public_link_with_image: false,
+            all_documents_in_one: true,
+            collage_compress: true,
             show_table: false,
             show_qrcode: false,
-            srNo: 1,
+            srNo: "1",
             customerName: "",
             assetIdentificationNumber: "",
           }));
@@ -749,10 +760,14 @@ function OrderDetails() {
       ) {
         const proposedOwnerName = report.proposed_owner_name || "";
         const craneChassisNo = report.crane_chassis_no || "";
+        const isDesktopValuation =
+          String(report.valuation_purpose || "")
+            .toUpperCase()
+            .trim() === "FINANCIAL USAGE / DESKTOP VALUATION";
 
-        // Build subject: VALUATION REPORT_(Proposed Owner Name)_(Category)_(Crane Chassis No)
+        // Build subject: [DESKTOP ]VALUATION REPORT_(Proposed Owner Name)_(Category)_(Crane Chassis No)
         const parts = [
-          "VALUATION REPORT",
+          isDesktopValuation ? "DESKTOP VALUATION REPORT" : "VALUATION REPORT",
           proposedOwnerName,
           categoryPart,
           craneChassisNo,
@@ -766,11 +781,15 @@ function OrderDetails() {
         const proposedOwnerName = report.proposed_owner_name || "";
         const machineSerialNo = report.machine_serial_no || "";
         const lafId = report.laf_id || "";
+        const isDesktopValuation =
+          String(report.valuation_purpose || "")
+            .toUpperCase()
+            .trim() === "FINANCIAL USAGE / DESKTOP VALUATION";
 
         // Build subject:
-        // VALUATION REPORT_(Proposed Owner Name)_(Category)_SERIAL NO-(Machine Serial No)_LAF ID-(LAF ID)
+        // [DESKTOP ]VALUATION REPORT_(Proposed Owner Name)_(Category)_SERIAL NO-(Machine Serial No)_LAF ID-(LAF ID)
         const parts = [
-          "VALUATION REPORT",
+          isDesktopValuation ? "DESKTOP VALUATION REPORT" : "VALUATION REPORT",
           proposedOwnerName,
           categoryPart,
           machineSerialNo ? `SERIAL NO-${machineSerialNo}` : "",
@@ -1728,12 +1747,14 @@ function OrderDetails() {
     setMailLookupOrderNumber("");
     setMailLookupLoading(false);
     setShowMailModal(true);
-    // Reset mail_attachment to false when opening modal
+    // Pre-select: Document as attachment, All documents in one, Compress collages
     setMailFormData((prev) => ({
       ...prev,
-      mail_attachment: false,
-      all_documents_in_one: false,
-      collage_compress: false,
+      mail_attachment: true,
+      public_link_with_image: false,
+      show_table: false,
+      all_documents_in_one: true,
+      collage_compress: true,
     }));
   };
 
@@ -2015,6 +2036,12 @@ function OrderDetails() {
   // Handle mail form input changes
   const handleMailFormChange = (e) => {
     const { name, value } = e.target;
+    // Sr No is text input: allow digits only (no spinner / scroll / arrow-key stepping)
+    if (name === "srNo") {
+      if (value !== "" && !/^\d*$/.test(value)) return;
+      setMailFormData((prev) => ({ ...prev, srNo: value }));
+      return;
+    }
     setMailFormData((prev) => ({
       ...prev,
       [name]: value,
@@ -2872,13 +2899,13 @@ function OrderDetails() {
           assetIdentificationNumber: "",
           comments: "PLEASE FIND ATTACHED",
           regards: "",
-          mail_attachment: false,
+          mail_attachment: true,
           public_link_with_image: false,
-          all_documents_in_one: false,
-          collage_compress: false,
+          all_documents_in_one: true,
+          collage_compress: true,
           show_table: false,
           show_qrcode: false,
-          srNo: 1,
+          srNo: "1",
         });
       }
     } catch (error) {
@@ -3803,15 +3830,17 @@ function OrderDetails() {
                       <div className="form-group" style={{ flex: "0 0 80px", width: "80px", minWidth: "80px", maxWidth: "80px", marginBottom: 0 }}>
                         <label htmlFor="srNo">Sr No</label>
                         <input
-                          type="number"
+                          type="text"
+                          inputMode="numeric"
                           className="form-field"
                           id="srNo"
                           name="srNo"
-                          value={mailFormData.srNo ?? 1}
+                          value={mailFormData.srNo ?? "1"}
                           onChange={handleMailFormChange}
                           placeholder="1"
                           disabled={isSendingMail}
                           style={{ textAlign: "center" }}
+                          autoComplete="off"
                         />
                       </div>
 

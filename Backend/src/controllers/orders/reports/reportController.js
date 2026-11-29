@@ -1080,9 +1080,14 @@ exports.generateReport = async (req, res, next) => {
     formData.tyre_image_base64 = chassisImageBase64;
 
     // Convert no_of_photograph for display (e.g., "1+2+9" -> "12(TWELVE)")
-    // Store original in DB, but convert for template
+    // Store original in DB, but convert for template.
+    // Skip conversion for "NOT APPLICABLE" (desktop valuation etc.) — templates render it as-is.
     const originalPhotographNumber = formData.no_of_photograph;
-    if (formData.no_of_photograph) {
+    const photographIsNotApplicable =
+      String(formData.no_of_photograph || "")
+        .toUpperCase()
+        .trim() === "NOT APPLICABLE";
+    if (formData.no_of_photograph && !photographIsNotApplicable) {
       formData.no_of_photograph = convertNumericExpression(
         formData.no_of_photograph,
         "no_of_photograph"
@@ -1091,7 +1096,11 @@ exports.generateReport = async (req, res, next) => {
 
     // Convert no_of_collage for display (same logic as no_of_photograph)
     const originalCollageNumber = formData.no_of_collage;
-    if (formData.no_of_collage) {
+    const collageIsNotApplicable =
+      String(formData.no_of_collage || "")
+        .toUpperCase()
+        .trim() === "NOT APPLICABLE";
+    if (formData.no_of_collage && !collageIsNotApplicable) {
       formData.no_of_collage = convertNumericExpression(
         formData.no_of_collage,
         "no_of_collage"

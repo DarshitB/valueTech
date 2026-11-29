@@ -52,6 +52,13 @@ async function enrichOrdersWithMediaCounts(orders) {
           "SUM(CASE WHEN media_type = 'video' THEN 1 ELSE 0 END) AS video_count"
         )
       )
+      // Latest real photo upload (field verifier app OR manual/ZIP upload from the portal).
+      // status 4 = generated text-only image, so it is not an uploaded photo.
+      .select(
+        db.raw(
+          "MAX(CASE WHEN media_type = 'image' AND uploader_type IN ('field_verifiers', 'portal_users') AND status <> 4 THEN created_at END) AS last_photo_uploaded_at"
+        )
+      )
       .whereIn("order_id", orderIds)
       .whereNull("deleted_at")
       .groupBy("order_id"),
@@ -71,6 +78,7 @@ async function enrichOrdersWithMediaCounts(orders) {
       {
         image_count: Number(row.image_count || 0),
         video_count: Number(row.video_count || 0),
+        last_photo_uploaded_at: row.last_photo_uploaded_at || null,
       },
     ])
   );
@@ -86,11 +94,13 @@ async function enrichOrdersWithMediaCounts(orders) {
     const counts = mediaCountByOrderId.get(Number(order.id)) || {
       image_count: 0,
       video_count: 0,
+      last_photo_uploaded_at: null,
     };
     return {
       ...order,
       image_count: counts.image_count,
       video_count: counts.video_count,
+      last_photo_uploaded_at: counts.last_photo_uploaded_at,
       document_count: documentCountByOrderId.get(Number(order.id)) || 0,
     };
   });

@@ -61,6 +61,7 @@ const SUMMARY_CARD_TABLE_FILTER = {
   PRICE_PENDING: "price_pending",
   MAIL_PENDING: "mail_pending",
   DISCARD: "discard",
+  PHOTO_UPLOADED: "photo_uploaded",
 };
 
 const isSameOrderDay = (d1, d2) =>
@@ -95,6 +96,15 @@ const matchesSummaryCardTableFilter = (order, filterKey) => {
       return statusId === 12;
     case SUMMARY_CARD_TABLE_FILTER.DISCARD:
       return statusId === 11;
+    case SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED: {
+      // Photos uploaded today via field verifier app or manual (portal) upload
+      const uploadedAt = order?.last_photo_uploaded_at
+        ? new Date(order.last_photo_uploaded_at)
+        : null;
+      return (
+        !!uploadedAt && !isNaN(uploadedAt) && isSameOrderDay(uploadedAt, new Date())
+      );
+    }
     default:
       return true;
   }
@@ -539,6 +549,10 @@ function Dashboard() {
     isSameDay(getCreatedDate(o), new Date()),
   ).length;
 
+  const photoUploadedTodayCount = (orders || []).filter((o) =>
+    matchesSummaryCardTableFilter(o, SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED),
+  ).length;
+
   // Calculate pending orders (orders with status_id < 5)
   const pendingOrdersCount = (orders || []).filter((order) => {
     const statusId = order.current_status_id;
@@ -583,6 +597,34 @@ function Dashboard() {
         hour: "numeric",
         minute: "2-digit",
         hour12: true,
+      }).format(date);
+    } catch (error) {
+      console.warn("Date formatting error:", error);
+      return "-";
+    }
+  };
+
+  // Date of inspection is a calendar date, so show the day only
+  const formatInspectionDate = (value) => {
+    if (!value) return "-";
+    const raw = typeof value === "string" ? value.slice(0, 10) : "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      const [year, month, day] = raw.split("-").map(Number);
+      return new Intl.DateTimeFormat("en-US", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(new Date(Date.UTC(year, month - 1, day)));
+    }
+    try {
+      const date = new Date(value);
+      if (isNaN(date.getTime())) return "-";
+      return new Intl.DateTimeFormat("en-US", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
       }).format(date);
     } catch (error) {
       console.warn("Date formatting error:", error);
@@ -2567,6 +2609,37 @@ function Dashboard() {
                                 </div>
                               </div>
                             </div>
+                            <div className="col-xl-2 col-lg-4 col-md-4 col-sm-6 col-xs-12">
+                              <div className="padding-top-bottom">
+                                <div
+                                  className={`sneak-peek-card order-status photo-uploaded-orders sneak-peek-card-clickable${
+                                    summaryCardTableFilter ===
+                                    SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED
+                                      ? " is-active"
+                                      : ""
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    className="sneak-peek-card-action"
+                                    onClick={() =>
+                                      setSummaryCardTableFilter(
+                                        SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED,
+                                      )
+                                    }
+                                    aria-pressed={
+                                      summaryCardTableFilter ===
+                                      SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED
+                                    }
+                                  >
+                                    <h3>Photo Uploaded</h3>
+                                    <p>
+                                      {formatTwoDigits(photoUploadedTodayCount)}
+                                    </p>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
                           </>
                         ) : (
                           <>
@@ -2785,6 +2858,37 @@ function Dashboard() {
                                             order.current_status_id === 11,
                                         ).length,
                                       )}
+                                    </p>
+                                  </button>
+                                </div>
+                              </div>
+                            </div>
+                            <div className="col-xl-2 col-lg-4 col-md-4 col-sm-6 col-xs-12">
+                              <div className="padding-top-bottom">
+                                <div
+                                  className={`sneak-peek-card order-status photo-uploaded-orders sneak-peek-card-clickable${
+                                    summaryCardTableFilter ===
+                                    SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED
+                                      ? " is-active"
+                                      : ""
+                                  }`}
+                                >
+                                  <button
+                                    type="button"
+                                    className="sneak-peek-card-action"
+                                    onClick={() =>
+                                      setSummaryCardTableFilter(
+                                        SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED,
+                                      )
+                                    }
+                                    aria-pressed={
+                                      summaryCardTableFilter ===
+                                      SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED
+                                    }
+                                  >
+                                    <h3>Photo Uploaded</h3>
+                                    <p>
+                                      {formatTwoDigits(photoUploadedTodayCount)}
                                     </p>
                                   </button>
                                 </div>
@@ -3446,6 +3550,14 @@ function Dashboard() {
                             )}
                             {hasPermission(
                               allowedPermissions,
+                              "view_order_table_date_of_inspection_db",
+                            ) && (
+                              <th style={{ width: "180px" }}>
+                                Date of Inspection
+                              </th>
+                            )}
+                            {hasPermission(
+                              allowedPermissions,
                               "view_order_table_payment_status_db",
                             ) && (
                               <th style={{ width: "200px" }}>Payment Status</th>
@@ -3739,6 +3851,14 @@ function Dashboard() {
                                 allowedPermissions,
                                 "view_order_table_place_of_inspection_db",
                               ) && <td>{order.place_of_inspection || "-"}</td>}
+                              {hasPermission(
+                                allowedPermissions,
+                                "view_order_table_date_of_inspection_db",
+                              ) && (
+                                <td>
+                                  {formatInspectionDate(order.date_of_inspection)}
+                                </td>
+                              )}
                               {hasPermission(
                                 allowedPermissions,
                                 "view_order_table_payment_status_db",

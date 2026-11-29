@@ -1456,6 +1456,34 @@ function Orders() {
       return "-";
     }
   };
+
+  // Date of inspection is a calendar date, so show the day only
+  const formatInspectionDate = (value) => {
+    if (!value) return "-";
+    const raw = typeof value === "string" ? value.slice(0, 10) : "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) {
+      const [year, month, day] = raw.split("-").map(Number);
+      return new Intl.DateTimeFormat("en-US", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(new Date(Date.UTC(year, month - 1, day)));
+    }
+    try {
+      const date = new Date(value);
+      if (isNaN(date.getTime())) return "-";
+      return new Intl.DateTimeFormat("en-US", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(date);
+    } catch (error) {
+      console.warn("Date formatting error:", error);
+      return "-";
+    }
+  };
   return (
     <div className="height-full-occupied order-data-container">
       {/* Filter Container - Outside dataTable-container */}
@@ -2154,6 +2182,10 @@ function Orders() {
                   ) && <th style={{ width: "220px" }}>Place of Inspection</th>}
                   {hasPermission(
                     allowedPermissions,
+                    "view_order_table_date_of_inspection"
+                  ) && <th style={{ width: "180px" }}>Date of Inspection</th>}
+                  {hasPermission(
+                    allowedPermissions,
                     "view_order_table_created_at"
                   ) && <th style={{ width: "180px" }}>Created At</th>}
                   {hasPermission(
@@ -2291,6 +2323,10 @@ function Orders() {
                     allowedPermissions,
                     "view_order_table_place_of_inspection"
                   ) && <td>{order.place_of_inspection || "-"}</td>}
+                  {hasPermission(
+                    allowedPermissions,
+                    "view_order_table_date_of_inspection"
+                  ) && <td>{formatInspectionDate(order.date_of_inspection)}</td>}
                   {hasPermission(
                     allowedPermissions,
                     "view_order_table_created_at"

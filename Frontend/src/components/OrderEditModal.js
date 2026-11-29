@@ -34,6 +34,27 @@ const MONTH_NAMES = [
   "December",
 ];
 
+// Converts the API's date_of_inspection value into a local Date for the picker.
+// Plain "YYYY-MM-DD" strings are built as local dates to avoid a one-day shift.
+function parseInspectionDate(value) {
+  if (!value) return null;
+  if (typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split("-").map(Number);
+    return new Date(year, month - 1, day);
+  }
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+// Formats a Date as a local "YYYY-MM-DD" string (no timezone conversion).
+function toDateOnlyString(date) {
+  if (!date) return null;
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
 const emptyForm = () => ({
   customer_name: "",
   customer_name_2: "",
@@ -44,6 +65,7 @@ const emptyForm = () => ({
   child_category_id: "",
   registration_number: "",
   place_of_inspection: "",
+  date_of_inspection: null,
   officer_id: null,
   manager_id: null,
   field_verifier_id: null,
@@ -288,6 +310,7 @@ export default function OrderEditModal({ order, isOpen, onClose, onSuccess }) {
       child_category_id: order.child_category_id || "",
       registration_number: order.registration_number || "",
       place_of_inspection: order.place_of_inspection || "",
+      date_of_inspection: parseInspectionDate(order.date_of_inspection),
       officer_id: order.officer_id || null,
       manager_id: order.manager_id || null,
       field_verifier_id: order.field_verifier_id || null,
@@ -346,6 +369,14 @@ export default function OrderEditModal({ order, isOpen, onClose, onSuccess }) {
     if (formData.place_of_inspection !== (order.place_of_inspection || "")) {
       payload.place_of_inspection =
         formData.place_of_inspection.trim() || null;
+    }
+
+    const originalInspectionDate = toDateOnlyString(
+      parseInspectionDate(order.date_of_inspection)
+    );
+    const newInspectionDate = toDateOnlyString(formData.date_of_inspection);
+    if (newInspectionDate !== originalInspectionDate) {
+      payload.date_of_inspection = newInspectionDate;
     }
 
     if (
@@ -608,6 +639,25 @@ export default function OrderEditModal({ order, isOpen, onClose, onSuccess }) {
                         place_of_inspection: e.target.value.toUpperCase(),
                       })
                     }
+                    disabled={submitting}
+                  />
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="detailsEditDateOfInspection">
+                    Date of Inspection
+                  </label>
+                  <DatePicker
+                    id="detailsEditDateOfInspection"
+                    selected={formData.date_of_inspection}
+                    onChange={(date) =>
+                      setFormData({ ...formData, date_of_inspection: date })
+                    }
+                    dateFormat="d MMM yyyy"
+                    placeholderText="Select date (optional)"
+                    className="form-field"
+                    renderCustomHeader={renderDatePickerHeader}
+                    isClearable
                     disabled={submitting}
                   />
                 </div>

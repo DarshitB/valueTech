@@ -724,6 +724,10 @@
         background: linear-gradient(to right, #374151, #6b7280);
         color: $primary-font-color;
       }
+      &.photo-uploaded-orders {
+        background: linear-gradient(to right, #0f766e, #14b8a6);
+        color: $primary-font-color;
+      }
       &.total-orders {
         background: linear-gradient(to right, #555870, #6e7396);
         color: $primary-font-color;
