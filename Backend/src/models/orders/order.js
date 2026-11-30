@@ -59,6 +59,13 @@ async function enrichOrdersWithMediaCounts(orders) {
           "MAX(CASE WHEN media_type = 'image' AND uploader_type IN ('field_verifiers', 'portal_users') AND status <> 4 THEN created_at END) AS last_photo_uploaded_at"
         )
       )
+      // Every distinct minute a real photo was uploaded, so the dashboard can filter
+      // "photo uploaded" by any date range (not just by the latest upload).
+      .select(
+        db.raw(
+          "ARRAY_AGG(DISTINCT date_trunc('minute', created_at)) FILTER (WHERE media_type = 'image' AND uploader_type IN ('field_verifiers', 'portal_users') AND status <> 4) AS photo_uploaded_at_list"
+        )
+      )
       .whereIn("order_id", orderIds)
       .whereNull("deleted_at")
       .groupBy("order_id"),
@@ -79,6 +86,7 @@ async function enrichOrdersWithMediaCounts(orders) {
         image_count: Number(row.image_count || 0),
         video_count: Number(row.video_count || 0),
         last_photo_uploaded_at: row.last_photo_uploaded_at || null,
+        photo_uploaded_at_list: row.photo_uploaded_at_list || [],
       },
     ])
   );
@@ -95,12 +103,14 @@ async function enrichOrdersWithMediaCounts(orders) {
       image_count: 0,
       video_count: 0,
       last_photo_uploaded_at: null,
+      photo_uploaded_at_list: [],
     };
     return {
       ...order,
       image_count: counts.image_count,
       video_count: counts.video_count,
       last_photo_uploaded_at: counts.last_photo_uploaded_at,
+      photo_uploaded_at_list: counts.photo_uploaded_at_list,
       document_count: documentCountByOrderId.get(Number(order.id)) || 0,
     };
   });

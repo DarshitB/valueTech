@@ -61,7 +61,6 @@ const SUMMARY_CARD_TABLE_FILTER = {
   PRICE_PENDING: "price_pending",
   MAIL_PENDING: "mail_pending",
   DISCARD: "discard",
-  PHOTO_UPLOADED: "photo_uploaded",
 };
 
 const isSameOrderDay = (d1, d2) =>
@@ -96,15 +95,6 @@ const matchesSummaryCardTableFilter = (order, filterKey) => {
       return statusId === 12;
     case SUMMARY_CARD_TABLE_FILTER.DISCARD:
       return statusId === 11;
-    case SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED: {
-      // Photos uploaded today via field verifier app or manual (portal) upload
-      const uploadedAt = order?.last_photo_uploaded_at
-        ? new Date(order.last_photo_uploaded_at)
-        : null;
-      return (
-        !!uploadedAt && !isNaN(uploadedAt) && isSameOrderDay(uploadedAt, new Date())
-      );
-    }
     default:
       return true;
   }
@@ -204,6 +194,7 @@ function Dashboard() {
       "view_payment_status_filter",
       "view_category_filter",
       "view_date_filter",
+      "view_photo_uploaded_date_filter",
       "view_created_by_filter",
       "view_user_assigned_filter",
     ];
@@ -343,6 +334,33 @@ function Dashboard() {
       end: savedEnd ? new Date(savedEnd) : null,
     };
   });
+
+  // State for photo-uploaded date filter (any real photo upload in range)
+  const [selectedPhotoUploadedPreset, setSelectedPhotoUploadedPreset] =
+    useState(() => {
+      const saved = readUserFilter(
+        "filter_dashboard_photoUploadedPreset",
+        currentUser?.id,
+      );
+      return saved || "";
+    });
+
+  const [selectedPhotoUploadedRange, setSelectedPhotoUploadedRange] = useState(
+    () => {
+      const savedStart = readUserFilter(
+        "filter_dashboard_photoUploadedRangeStart",
+        currentUser?.id,
+      );
+      const savedEnd = readUserFilter(
+        "filter_dashboard_photoUploadedRangeEnd",
+        currentUser?.id,
+      );
+      return {
+        start: savedStart ? new Date(savedStart) : null,
+        end: savedEnd ? new Date(savedEnd) : null,
+      };
+    },
+  );
 
   // Ephemeral table filter from summary cards (not persisted)
   const [summaryCardTableFilter, setSummaryCardTableFilter] = useState(null);
@@ -549,10 +567,6 @@ function Dashboard() {
     isSameDay(getCreatedDate(o), new Date()),
   ).length;
 
-  const photoUploadedTodayCount = (orders || []).filter((o) =>
-    matchesSummaryCardTableFilter(o, SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED),
-  ).length;
-
   // Calculate pending orders (orders with status_id < 5)
   const pendingOrdersCount = (orders || []).filter((order) => {
     const statusId = order.current_status_id;
@@ -709,6 +723,63 @@ function Dashboard() {
     }
 
     return true;
+  };
+
+  // Check if the order had a real photo uploaded inside the selected range.
+  // photo_uploaded_at_list holds every upload minute (field verifier app or portal).
+  const matchesPhotoUploadedFilter = (order) => {
+    if (
+      !selectedPhotoUploadedPreset &&
+      !selectedPhotoUploadedRange.start &&
+      !selectedPhotoUploadedRange.end
+    ) {
+      return true;
+    }
+
+    let startDate = null;
+    let endDate = null;
+
+    if (
+      selectedPhotoUploadedPreset &&
+      selectedPhotoUploadedPreset !== "fromTo"
+    ) {
+      const range = getDateRangeFromPreset(selectedPhotoUploadedPreset);
+      if (range) {
+        startDate = range.start;
+        endDate = range.end;
+      }
+    } else {
+      startDate = selectedPhotoUploadedRange.start
+        ? new Date(selectedPhotoUploadedRange.start)
+        : null;
+      endDate = selectedPhotoUploadedRange.end
+        ? new Date(selectedPhotoUploadedRange.end)
+        : null;
+      if (startDate) startDate.setHours(0, 0, 0, 0);
+      if (endDate) endDate.setHours(23, 59, 59, 999);
+      // Single-day support: only one side picked → use that whole day
+      if (startDate && !endDate) {
+        endDate = new Date(startDate);
+        endDate.setHours(23, 59, 59, 999);
+      } else if (!startDate && endDate) {
+        startDate = new Date(endDate);
+        startDate.setHours(0, 0, 0, 0);
+      }
+    }
+
+    // Preset/range not resolvable yet → do not hide anything
+    if (!startDate && !endDate) return true;
+
+    const uploads = Array.isArray(order?.photo_uploaded_at_list)
+      ? order.photo_uploaded_at_list
+      : [];
+    return uploads.some((value) => {
+      const uploadedAt = new Date(value);
+      if (isNaN(uploadedAt)) return false;
+      if (startDate && uploadedAt < startDate) return false;
+      if (endDate && uploadedAt > endDate) return false;
+      return true;
+    });
   };
 
   const monthNames = [
@@ -1530,6 +1601,8 @@ function Dashboard() {
     setSelectedUserAssigned("");
     setSelectedDatePreset("");
     setSelectedDateRange({ start: null, end: null });
+    setSelectedPhotoUploadedPreset("");
+    setSelectedPhotoUploadedRange({ start: null, end: null });
 
     // Clear from localStorage
     removeUserFilter("filter_dashboard_orderType", currentUser?.id);
@@ -1550,6 +1623,9 @@ function Dashboard() {
     removeUserFilter("filter_dashboard_datePreset", currentUser?.id);
     removeUserFilter("filter_dashboard_dateRangeStart", currentUser?.id);
     removeUserFilter("filter_dashboard_dateRangeEnd", currentUser?.id);
+    removeUserFilter("filter_dashboard_photoUploadedPreset", currentUser?.id);
+    removeUserFilter("filter_dashboard_photoUploadedRangeStart", currentUser?.id);
+    removeUserFilter("filter_dashboard_photoUploadedRangeEnd", currentUser?.id);
   };
 
   // Check if any filter is set
@@ -1572,7 +1648,10 @@ function Dashboard() {
       selectedUserAssigned !== "" ||
       selectedDatePreset !== "" ||
       selectedDateRange.start !== null ||
-      selectedDateRange.end !== null
+      selectedDateRange.end !== null ||
+      selectedPhotoUploadedPreset !== "" ||
+      selectedPhotoUploadedRange.start !== null ||
+      selectedPhotoUploadedRange.end !== null
     );
   }, [
     selectedOrderType,
@@ -1592,6 +1671,8 @@ function Dashboard() {
     selectedUserAssigned,
     selectedDatePreset,
     selectedDateRange,
+    selectedPhotoUploadedPreset,
+    selectedPhotoUploadedRange,
   ]);
 
   // Count of orders shown in the table (same filters as table rows)
@@ -1637,6 +1718,7 @@ function Dashboard() {
             (user) => user.name === selectedUserAssigned,
           ));
       const dateMatch = matchesDateFilter(order);
+      const photoUploadedMatch = matchesPhotoUploadedFilter(order);
       return (
         typeMatch &&
         priorityMatch &&
@@ -1653,7 +1735,8 @@ function Dashboard() {
         valuerMatch &&
         statusMatch &&
         paymentStatusMatch &&
-        dateMatch
+        dateMatch &&
+        photoUploadedMatch
       );
     }).length;
   }, [
@@ -1675,6 +1758,8 @@ function Dashboard() {
     selectedUserAssigned,
     selectedDatePreset,
     selectedDateRange,
+    selectedPhotoUploadedPreset,
+    selectedPhotoUploadedRange,
   ]);
 
   const handleSubmit = () => {
@@ -2609,37 +2694,6 @@ function Dashboard() {
                                 </div>
                               </div>
                             </div>
-                            <div className="col-xl-2 col-lg-4 col-md-4 col-sm-6 col-xs-12">
-                              <div className="padding-top-bottom">
-                                <div
-                                  className={`sneak-peek-card order-status photo-uploaded-orders sneak-peek-card-clickable${
-                                    summaryCardTableFilter ===
-                                    SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED
-                                      ? " is-active"
-                                      : ""
-                                  }`}
-                                >
-                                  <button
-                                    type="button"
-                                    className="sneak-peek-card-action"
-                                    onClick={() =>
-                                      setSummaryCardTableFilter(
-                                        SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED,
-                                      )
-                                    }
-                                    aria-pressed={
-                                      summaryCardTableFilter ===
-                                      SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED
-                                    }
-                                  >
-                                    <h3>Photo Uploaded</h3>
-                                    <p>
-                                      {formatTwoDigits(photoUploadedTodayCount)}
-                                    </p>
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
                           </>
                         ) : (
                           <>
@@ -2863,37 +2917,6 @@ function Dashboard() {
                                 </div>
                               </div>
                             </div>
-                            <div className="col-xl-2 col-lg-4 col-md-4 col-sm-6 col-xs-12">
-                              <div className="padding-top-bottom">
-                                <div
-                                  className={`sneak-peek-card order-status photo-uploaded-orders sneak-peek-card-clickable${
-                                    summaryCardTableFilter ===
-                                    SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED
-                                      ? " is-active"
-                                      : ""
-                                  }`}
-                                >
-                                  <button
-                                    type="button"
-                                    className="sneak-peek-card-action"
-                                    onClick={() =>
-                                      setSummaryCardTableFilter(
-                                        SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED,
-                                      )
-                                    }
-                                    aria-pressed={
-                                      summaryCardTableFilter ===
-                                      SUMMARY_CARD_TABLE_FILTER.PHOTO_UPLOADED
-                                    }
-                                  >
-                                    <h3>Photo Uploaded</h3>
-                                    <p>
-                                      {formatTwoDigits(photoUploadedTodayCount)}
-                                    </p>
-                                  </button>
-                                </div>
-                              </div>
-                            </div>
                           </>
                         )}
                       </>
@@ -3095,6 +3118,123 @@ function Dashboard() {
                                   endDate={selectedDateRange.end}
                                   minDate={selectedDateRange.start}
                                   placeholderText="End Date"
+                                  className="form-field search-selector"
+                                  dateFormat="d MMM yyyy"
+                                  renderCustomHeader={renderDatePickerHeader}
+                                  showMonthDropdown
+                                  showYearDropdown
+                                  dropdownMode="select"
+                                />
+                              </div>
+                            </>
+                          )}
+                        </>
+                      )}
+                      {hasPermission(
+                        allowedPermissions,
+                        "view_photo_uploaded_date_filter",
+                      ) && (
+                        <>
+                          <SingleSearchSelect
+                            className="search-selector"
+                            options={[
+                              { value: "", label: "Photo Uploaded Preset" },
+                              { value: "today", label: "Today" },
+                              { value: "thisWeek", label: "This Week" },
+                              { value: "thisMonth", label: "This Month" },
+                              { value: "fromTo", label: "From-To Date" },
+                            ]}
+                            value={selectedPhotoUploadedPreset || null}
+                            onChange={(value) => {
+                              const val = value || "";
+                              const previousValue = selectedPhotoUploadedPreset;
+                              setSelectedPhotoUploadedPreset(val);
+                              writeUserFilter("filter_dashboard_photoUploadedPreset", currentUser?.id, val);
+                              // Clear range when changing from "fromTo" to another preset or empty
+                              if (
+                                previousValue === "fromTo" &&
+                                val !== "fromTo"
+                              ) {
+                                setSelectedPhotoUploadedRange({
+                                  start: null,
+                                  end: null,
+                                });
+                                removeUserFilter("filter_dashboard_photoUploadedRangeStart", currentUser?.id);
+                                removeUserFilter("filter_dashboard_photoUploadedRangeEnd", currentUser?.id);
+                              }
+                              // Clear range when a preset is selected (except fromTo)
+                              if (val && val !== "fromTo") {
+                                setSelectedPhotoUploadedRange({
+                                  start: null,
+                                  end: null,
+                                });
+                                removeUserFilter("filter_dashboard_photoUploadedRangeStart", currentUser?.id);
+                                removeUserFilter("filter_dashboard_photoUploadedRangeEnd", currentUser?.id);
+                              }
+                            }}
+                            placeholder="Photo Uploaded Preset"
+                          />
+                          {selectedPhotoUploadedPreset === "fromTo" && (
+                            <>
+                              <div className="date-picker-wrapper">
+                                <DatePicker
+                                  selected={selectedPhotoUploadedRange.start}
+                                  onChange={(date) => {
+                                    setSelectedPhotoUploadedRange((prev) => ({
+                                      ...prev,
+                                      start: date,
+                                    }));
+                                    if (date) {
+                                      writeUserFilter("filter_dashboard_photoUploadedRangeStart", currentUser?.id, date.toISOString());
+                                    } else {
+                                      removeUserFilter("filter_dashboard_photoUploadedRangeStart", currentUser?.id);
+                                    }
+                                    if (
+                                      !selectedPhotoUploadedPreset &&
+                                      (date || selectedPhotoUploadedRange.end)
+                                    ) {
+                                      setSelectedPhotoUploadedPreset("fromTo");
+                                      writeUserFilter("filter_dashboard_photoUploadedPreset", currentUser?.id, "fromTo");
+                                    }
+                                  }}
+                                  selectsStart
+                                  startDate={selectedPhotoUploadedRange.start}
+                                  endDate={selectedPhotoUploadedRange.end}
+                                  placeholderText="Photo Uploaded Start"
+                                  className="form-field search-selector"
+                                  dateFormat="d MMM yyyy"
+                                  renderCustomHeader={renderDatePickerHeader}
+                                  showMonthDropdown
+                                  showYearDropdown
+                                  dropdownMode="select"
+                                />
+                              </div>
+                              <div className="date-picker-wrapper">
+                                <DatePicker
+                                  selected={selectedPhotoUploadedRange.end}
+                                  onChange={(date) => {
+                                    setSelectedPhotoUploadedRange((prev) => ({
+                                      ...prev,
+                                      end: date,
+                                    }));
+                                    if (date) {
+                                      writeUserFilter("filter_dashboard_photoUploadedRangeEnd", currentUser?.id, date.toISOString());
+                                    } else {
+                                      removeUserFilter("filter_dashboard_photoUploadedRangeEnd", currentUser?.id);
+                                    }
+                                    if (
+                                      !selectedPhotoUploadedPreset &&
+                                      (selectedPhotoUploadedRange.start || date)
+                                    ) {
+                                      setSelectedPhotoUploadedPreset("fromTo");
+                                      writeUserFilter("filter_dashboard_photoUploadedPreset", currentUser?.id, "fromTo");
+                                    }
+                                  }}
+                                  selectsEnd
+                                  startDate={selectedPhotoUploadedRange.start}
+                                  endDate={selectedPhotoUploadedRange.end}
+                                  minDate={selectedPhotoUploadedRange.start}
+                                  placeholderText="Photo Uploaded End"
                                   className="form-field search-selector"
                                   dateFormat="d MMM yyyy"
                                   renderCustomHeader={renderDatePickerHeader}
@@ -3698,6 +3838,8 @@ function Dashboard() {
 
                             // Filter by date if selected
                             const dateMatch = matchesDateFilter(order);
+                            const photoUploadedMatch =
+                              matchesPhotoUploadedFilter(order);
                             const summaryCardMatch =
                               matchesSummaryCardTableFilter(
                                 order,
@@ -3722,6 +3864,7 @@ function Dashboard() {
                               statusMatch &&
                               paymentStatusMatch &&
                               dateMatch &&
+                              photoUploadedMatch &&
                               summaryCardMatch
                             );
                           })

@@ -301,6 +301,37 @@ function applyRequestFilters(queryBuilder, query = {}) {
       }
     });
   }
+
+  // Filter by real photo uploads (field verifier app OR manual/ZIP upload from the portal).
+  // status 4 = generated text-only image, so it is not an uploaded photo.
+  // Same rules as last_photo_uploaded_at in enrichOrdersWithMediaCounts.
+  let photoUploadedFrom = parseDateParam(query.photo_uploaded_from, false);
+  let photoUploadedTo = parseDateParam(query.photo_uploaded_to, true);
+  if (photoUploadedFrom && !photoUploadedTo) {
+    photoUploadedTo = new Date(photoUploadedFrom);
+    photoUploadedTo.setHours(23, 59, 59, 999);
+  }
+  if (photoUploadedTo && !photoUploadedFrom) {
+    photoUploadedFrom = new Date(photoUploadedTo);
+    photoUploadedFrom.setHours(0, 0, 0, 0);
+  }
+  if (photoUploadedFrom || photoUploadedTo) {
+    queryBuilder.whereExists(function () {
+      this.select(db.raw("1"))
+        .from("order_media_image_video as omi_photo")
+        .whereRaw("omi_photo.order_id = orders.id")
+        .whereNull("omi_photo.deleted_at")
+        .andWhere("omi_photo.media_type", "image")
+        .whereIn("omi_photo.uploader_type", ["field_verifiers", "portal_users"])
+        .andWhere("omi_photo.status", "<>", 4);
+      if (photoUploadedFrom) {
+        this.andWhere("omi_photo.created_at", ">=", photoUploadedFrom);
+      }
+      if (photoUploadedTo) {
+        this.andWhere("omi_photo.created_at", "<=", photoUploadedTo);
+      }
+    });
+  }
 }
 
 async function distinctNonEmpty(queryBuilder, columnExpr, alias) {

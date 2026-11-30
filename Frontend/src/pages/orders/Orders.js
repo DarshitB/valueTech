@@ -195,6 +195,7 @@ function Orders() {
       "view_category_filter",
       "view_date_filter",
       "view_mail_sent_date_filter",
+      "view_photo_uploaded_date_filter",
       "view_created_by_filter",
       "view_user_assigned_filter",
     ];
@@ -320,6 +321,29 @@ function Orders() {
       };
     }
   );
+
+  // Photo-uploaded date filter (any real photo upload in range)
+  const [selectedPhotoUploadedDatePreset, setSelectedPhotoUploadedDatePreset] =
+    useState(
+      () =>
+        readUserFilter("filter_orders_photoUploadedDatePreset", currentUser?.id) ||
+        ""
+    );
+  const [selectedPhotoUploadedDateRange, setSelectedPhotoUploadedDateRange] =
+    useState(() => {
+      const savedStart = readUserFilter(
+        "filter_orders_photoUploadedDateRangeStart",
+        currentUser?.id
+      );
+      const savedEnd = readUserFilter(
+        "filter_orders_photoUploadedDateRangeEnd",
+        currentUser?.id
+      );
+      return {
+        start: parseLocalDateParam(savedStart),
+        end: parseLocalDateParam(savedEnd),
+      };
+    });
 
   const [ordersPage, setOrdersPage] = useState(1);
   const [ordersLimit, setOrdersLimit] = useState(() => {
@@ -996,6 +1020,8 @@ function Orders() {
     setSelectedDateRange({ start: null, end: null });
     setSelectedMailSentDatePreset("");
     setSelectedMailSentDateRange({ start: null, end: null });
+    setSelectedPhotoUploadedDatePreset("");
+    setSelectedPhotoUploadedDateRange({ start: null, end: null });
 
     // Clear from localStorage
     removeUserFilter("filter_orders_orderType", currentUser?.id);
@@ -1020,6 +1046,9 @@ function Orders() {
     removeUserFilter("filter_orders_mailSentDatePreset", currentUser?.id);
     removeUserFilter("filter_orders_mailSentDateRangeStart", currentUser?.id);
     removeUserFilter("filter_orders_mailSentDateRangeEnd", currentUser?.id);
+    removeUserFilter("filter_orders_photoUploadedDatePreset", currentUser?.id);
+    removeUserFilter("filter_orders_photoUploadedDateRangeStart", currentUser?.id);
+    removeUserFilter("filter_orders_photoUploadedDateRangeEnd", currentUser?.id);
   };
 
   // Helper function to get date range based on preset
@@ -1198,6 +1227,13 @@ function Orders() {
         selectedMailSentDateRangeEnd: selectedMailSentDateRange.end
           ? selectedMailSentDateRange.end.toISOString()
           : "",
+        selectedPhotoUploadedDatePreset,
+        selectedPhotoUploadedDateRangeStart: selectedPhotoUploadedDateRange.start
+          ? selectedPhotoUploadedDateRange.start.toISOString()
+          : "",
+        selectedPhotoUploadedDateRangeEnd: selectedPhotoUploadedDateRange.end
+          ? selectedPhotoUploadedDateRange.end.toISOString()
+          : "",
         debouncedOrdersSearch,
       }),
     [
@@ -1221,6 +1257,8 @@ function Orders() {
       selectedDateRange,
       selectedMailSentDatePreset,
       selectedMailSentDateRange,
+      selectedPhotoUploadedDatePreset,
+      selectedPhotoUploadedDateRange,
       debouncedOrdersSearch,
     ]
   );
@@ -1272,6 +1310,16 @@ function Orders() {
         )
       );
 
+      Object.assign(
+        params,
+        buildOrdersApiDateParams(
+          selectedPhotoUploadedDatePreset,
+          selectedPhotoUploadedDateRange,
+          getDateRangeFromPreset,
+          { fromKey: "photo_uploaded_from", toKey: "photo_uploaded_to" }
+        )
+      );
+
       if (debouncedOrdersSearch) {
         params.search = debouncedOrdersSearch;
       }
@@ -1299,6 +1347,8 @@ function Orders() {
       selectedDateRange,
       selectedMailSentDatePreset,
       selectedMailSentDateRange,
+      selectedPhotoUploadedDatePreset,
+      selectedPhotoUploadedDateRange,
       debouncedOrdersSearch,
     ]
   );
@@ -1379,7 +1429,10 @@ function Orders() {
       selectedDateRange.end !== null ||
       selectedMailSentDatePreset !== "" ||
       selectedMailSentDateRange.start !== null ||
-      selectedMailSentDateRange.end !== null
+      selectedMailSentDateRange.end !== null ||
+      selectedPhotoUploadedDatePreset !== "" ||
+      selectedPhotoUploadedDateRange.start !== null ||
+      selectedPhotoUploadedDateRange.end !== null
     );
   }, [
     selectedOrderType,
@@ -1402,6 +1455,8 @@ function Orders() {
     selectedDateRange,
     selectedMailSentDatePreset,
     selectedMailSentDateRange,
+    selectedPhotoUploadedDatePreset,
+    selectedPhotoUploadedDateRange,
   ]);
 
   // Compute users options (show all users except specific roles)
@@ -1763,6 +1818,120 @@ function Orders() {
                         openToDate={
                           selectedMailSentDateRange.end ||
                           selectedMailSentDateRange.start ||
+                          new Date()
+                        }
+                        renderCustomHeader={renderDatePickerHeader}
+                        showMonthDropdown
+                        showYearDropdown
+                        dropdownMode="select"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+            {hasPermission(allowedPermissions, "view_photo_uploaded_date_filter") && (
+              <div className="date-filter-group">
+                <SingleSearchSelect
+                  className="search-selector"
+                  options={[
+                    { value: "", label: "Photo Uploaded Preset" },
+                    { value: "today", label: "Today" },
+                    { value: "thisWeek", label: "This Week" },
+                    { value: "thisMonth", label: "This Month" },
+                    { value: "fromTo", label: "From-To Date" },
+                  ]}
+                  value={selectedPhotoUploadedDatePreset || null}
+                  onChange={(value) => {
+                    const val = value || "";
+                    const previousValue = selectedPhotoUploadedDatePreset;
+                    setSelectedPhotoUploadedDatePreset(val);
+                    writeUserFilter("filter_orders_photoUploadedDatePreset", currentUser?.id, val);
+                    if (previousValue === "fromTo" && val !== "fromTo") {
+                      setSelectedPhotoUploadedDateRange({ start: null, end: null });
+                      removeUserFilter("filter_orders_photoUploadedDateRangeStart", currentUser?.id);
+                      removeUserFilter("filter_orders_photoUploadedDateRangeEnd", currentUser?.id);
+                    }
+                    if (val && val !== "fromTo") {
+                      setSelectedPhotoUploadedDateRange({ start: null, end: null });
+                      removeUserFilter("filter_orders_photoUploadedDateRangeStart", currentUser?.id);
+                      removeUserFilter("filter_orders_photoUploadedDateRangeEnd", currentUser?.id);
+                    }
+                  }}
+                  placeholder="Photo Uploaded Preset"
+                />
+                {selectedPhotoUploadedDatePreset === "fromTo" && (
+                  <div className="date-range-inputs">
+                    <div className="date-picker-wrapper">
+                      <DatePicker
+                        selected={selectedPhotoUploadedDateRange.start}
+                        onChange={(date) => {
+                          setSelectedPhotoUploadedDateRange((prev) => {
+                            const nextEnd = prev.end || date;
+                            if (date) {
+                              writeUserFilter("filter_orders_photoUploadedDateRangeStart", currentUser?.id, toApiDateParam(date));
+                              if (nextEnd) {
+                                writeUserFilter("filter_orders_photoUploadedDateRangeEnd", currentUser?.id, toApiDateParam(nextEnd));
+                              }
+                            } else {
+                              removeUserFilter("filter_orders_photoUploadedDateRangeStart", currentUser?.id);
+                            }
+                            return { start: date, end: nextEnd };
+                          });
+                          if (
+                            !selectedPhotoUploadedDatePreset &&
+                            (date || selectedPhotoUploadedDateRange.end)
+                          ) {
+                            setSelectedPhotoUploadedDatePreset("fromTo");
+                            writeUserFilter("filter_orders_photoUploadedDatePreset", currentUser?.id, "fromTo");
+                          }
+                        }}
+                        selectsStart
+                        startDate={selectedPhotoUploadedDateRange.start}
+                        endDate={selectedPhotoUploadedDateRange.end}
+                        placeholderText="Photo Uploaded Start"
+                        className="form-field"
+                        dateFormat="d MMM yyyy"
+                        openToDate={
+                          selectedPhotoUploadedDateRange.start || new Date()
+                        }
+                        renderCustomHeader={renderDatePickerHeader}
+                        showMonthDropdown
+                        showYearDropdown
+                        dropdownMode="select"
+                      />
+                    </div>
+                    <div className="date-picker-wrapper">
+                      <DatePicker
+                        selected={selectedPhotoUploadedDateRange.end}
+                        onChange={(date) => {
+                          setSelectedPhotoUploadedDateRange((prev) => ({
+                            ...prev,
+                            end: date,
+                          }));
+                          if (date) {
+                            writeUserFilter("filter_orders_photoUploadedDateRangeEnd", currentUser?.id, toApiDateParam(date));
+                          } else {
+                            removeUserFilter("filter_orders_photoUploadedDateRangeEnd", currentUser?.id);
+                          }
+                          if (
+                            !selectedPhotoUploadedDatePreset &&
+                            (selectedPhotoUploadedDateRange.start || date)
+                          ) {
+                            setSelectedPhotoUploadedDatePreset("fromTo");
+                            writeUserFilter("filter_orders_photoUploadedDatePreset", currentUser?.id, "fromTo");
+                          }
+                        }}
+                        selectsEnd
+                        startDate={selectedPhotoUploadedDateRange.start}
+                        endDate={selectedPhotoUploadedDateRange.end}
+                        minDate={selectedPhotoUploadedDateRange.start}
+                        placeholderText="Photo Uploaded End"
+                        className="form-field"
+                        dateFormat="d MMM yyyy"
+                        openToDate={
+                          selectedPhotoUploadedDateRange.end ||
+                          selectedPhotoUploadedDateRange.start ||
                           new Date()
                         }
                         renderCustomHeader={renderDatePickerHeader}
