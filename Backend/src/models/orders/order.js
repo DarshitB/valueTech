@@ -132,11 +132,12 @@ function parseRole(roleNameRaw) {
   };
 }
 
-// Helper: for a BANK AUTHORITY user, get all user_ids that should be visible
+// Helper: for BANK AUTHORITY / CREDIT HEAD, get all user_ids that should be visible.
+// One-level linked authorities only (not the linked authority's own linked authorities).
 // Includes:
-// - the authority themself
+// - the logged-in user themself
 // - any officers they have created
-// - any linked authorities
+// - any directly linked authorities
 // - officers created by those linked authorities
 async function getAuthorityVisibleUserIds(authorityUserId) {
   // Get linked authorities for this main authority
@@ -437,13 +438,14 @@ const order = {
     // Role-based filters - check if role contains specific keywords
     const roleName = (user.role_name || "").toUpperCase();
 
-    // Roles that should see all orders (no filtering)
+    // Roles that skip the generic order_users assignment filter
     const privilegedRoles = [
       "DEVELOPER_ADMIN",
       "SUPER ADMIN",
       "MANAGER",
       "TELECALLER",
       "BANK AUTHORITY",
+      "CREDIT HEAD",
       "BANK OFFICER",
     ];
 
@@ -458,7 +460,12 @@ const order = {
     }
 
     // Additional role-specific filters (these work alongside assigned orders)
-    if ((user.role_name || "").toUpperCase().includes("BANK AUTHORITY")) {
+    if (
+      roleName.includes("BANK AUTHORITY") ||
+      roleName.includes("CREDIT HEAD")
+    ) {
+      // Same one-level hierarchy for Bank Authority and Credit Head.
+      // Credit Head linked to A sees A + A's officers, not A's linked B.
       const visibleUserIds = await getAuthorityVisibleUserIds(user.id);
 
       baseQuery.andWhere(function () {
@@ -466,11 +473,11 @@ const order = {
           .orWhereIn("officers.user_id", visibleUserIds)
           .orWhereIn("orders.manager_id", visibleUserIds);
       });
-    } else if ((user.role_name || "").toUpperCase().includes("BANK OFFICER")) {
+    } else if (roleName.includes("BANK OFFICER")) {
       baseQuery.andWhere("officers.user_id", user.id);
-    } else if ((user.role_name || "").toUpperCase().includes("MANAGER")) {
+    } else if (roleName.includes("MANAGER")) {
       baseQuery.andWhere("orders.manager_id", user.id);
-    } else if ((user.role_name || "").toUpperCase().includes("TELECALLER")) {
+    } else if (roleName.includes("TELECALLER")) {
       // TELECALLER can only see orders assigned to them via telecaller_id,
       // and only while no manager is assigned yet
       baseQuery
@@ -526,13 +533,14 @@ const order = {
     // Role-based filters - check if role contains specific keywords
     const roleName = (user.role_name || "").toUpperCase();
 
-    // Roles that should see all orders (no filtering)
+    // Roles that skip the generic order_users assignment filter
     const privilegedRoles = [
       "DEVELOPER_ADMIN",
       "SUPER ADMIN",
       "MANAGER",
       "TELECALLER",
       "BANK AUTHORITY",
+      "CREDIT HEAD",
       "BANK OFFICER",
     ];
 
@@ -547,7 +555,12 @@ const order = {
     }
 
     // Additional role-specific filters (these work alongside assigned orders)
-    if ((user.role_name || "").toUpperCase().includes("BANK AUTHORITY")) {
+    if (
+      roleName.includes("BANK AUTHORITY") ||
+      roleName.includes("CREDIT HEAD")
+    ) {
+      // Same one-level hierarchy for Bank Authority and Credit Head.
+      // Credit Head linked to A sees A + A's officers, not A's linked B.
       const visibleUserIds = await getAuthorityVisibleUserIds(user.id);
 
       baseQuery.andWhere(function () {
@@ -555,11 +568,11 @@ const order = {
           .orWhereIn("officers.user_id", visibleUserIds)
           .orWhereIn("orders.manager_id", visibleUserIds);
       });
-    } else if ((user.role_name || "").toUpperCase().includes("BANK OFFICER")) {
+    } else if (roleName.includes("BANK OFFICER")) {
       baseQuery.andWhere("officers.user_id", user.id);
-    } else if ((user.role_name || "").toUpperCase().includes("MANAGER")) {
+    } else if (roleName.includes("MANAGER")) {
       baseQuery.andWhere("orders.manager_id", user.id);
-    } else if ((user.role_name || "").toUpperCase().includes("TELECALLER")) {
+    } else if (roleName.includes("TELECALLER")) {
       baseQuery
         .andWhere("orders.telecaller_id", user.id)
         .whereNull("orders.manager_id");
@@ -858,6 +871,7 @@ const order = {
         "orders.order_priority",
         "orders.order_type",
         "orders.created_at",
+        "orders.created_by as created_by_user_id",
         "created_user.name as created_by",
         "orders.updated_at",
         "updated_user.name as updated_by",
@@ -884,13 +898,14 @@ const order = {
     // Check user access permissions - now we have officer_user_id in the order data
     const roleName = (user.role_name || "").toUpperCase();
 
-    // Roles that should see all orders (no filtering)
+    // Roles that skip the generic order_users assignment check
     const privilegedRoles = [
       "DEVELOPER_ADMIN",
       "SUPER ADMIN",
       "MANAGER",
       "TELECALLER",
       "BANK AUTHORITY",
+      "CREDIT HEAD",
       "BANK OFFICER",
     ];
 
@@ -925,29 +940,30 @@ const order = {
     }
 
     // Additional role-specific access checks (these work alongside assigned orders)
-    if ((user.role_name || "").toUpperCase().includes("BANK OFFICER")) {
+    if (roleName.includes("BANK OFFICER")) {
       if (order.officer_user_id !== user.id) {
         return null; // Officer can only see orders assigned to them
       }
     } else if (
-      (user.role_name || "").toUpperCase().includes("MANAGER") &&
+      roleName.includes("MANAGER") &&
       order.manager_id !== user.id
     ) {
       return null; // Manager can only see their own orders
     } else if (
-      (user.role_name || "").toUpperCase().includes("TELECALLER") &&
+      roleName.includes("TELECALLER") &&
       order.telecaller_id !== user.id
     ) {
       return null; // Telecaller can only see orders assigned to them
     } else if (
-      (user.role_name || "").toUpperCase().includes("BANK AUTHORITY")
+      roleName.includes("BANK AUTHORITY") ||
+      roleName.includes("CREDIT HEAD")
     ) {
-      // BANK AUTHORITY can see orders they or their officers/linked users
-      // created, are assigned to, or manage
+      // BANK AUTHORITY / CREDIT HEAD: own + direct linked authorities +
+      // officers created by those people. One-level only.
       const visibleUserIds = await getAuthorityVisibleUserIds(user.id);
 
       if (
-        !visibleUserIds.includes(order.created_by) &&
+        !visibleUserIds.includes(order.created_by_user_id) &&
         !visibleUserIds.includes(order.officer_user_id) &&
         !visibleUserIds.includes(order.manager_id)
       ) {
@@ -1037,8 +1053,11 @@ const order = {
       },
     ]);
 
+    // Keep created_by as the display name; hide the internal id used only for access checks
+    const { created_by_user_id: _createdByUserId, ...orderForResponse } = order;
+
     return {
-      ...order,
+      ...orderForResponse,
       status_history: statusHistory,
       assigned_users: assignedUsers,
       ...(r2Coverage.get(Number(order.id)) || {
