@@ -466,9 +466,13 @@ function Officers() {
       createdByUserId = creatorOfficer?.user_id || "";
     }
     
-    // Backend sends linked_authorities with 'id' field which is actually user_id
-    // Extract just the IDs (which are user_ids from the user table)
-    const linkedAuthIds = (officer.linked_authorities || []).map((a) => a.id);
+    // Backend sends linked_authorities with 'id' field which is actually user_id.
+    // Keep numeric ids so the multi-select can match option values reliably.
+    const linkedAuthIds = (officer.linked_authorities || [])
+      .map((a) => a.id)
+      .filter((id) => id !== undefined && id !== null)
+      .map((id) => (typeof id === "number" ? id : parseInt(id, 10)))
+      .filter((id) => !Number.isNaN(id));
     
     setFormData({
       name: officer.name,
@@ -537,9 +541,15 @@ function Officers() {
     }
 
     if (isEdit) {
-      dispatch(editOfficer({ id: editId, data: payload }));
+      dispatch(editOfficer({ id: editId, data: payload }))
+        .unwrap()
+        .then(() => dispatch(fetchOfficers()))
+        .catch(() => {});
     } else {
-      dispatch(addOfficer(payload));
+      dispatch(addOfficer(payload))
+        .unwrap()
+        .then(() => dispatch(fetchOfficers()))
+        .catch(() => {});
     }
 
     setShowFormModal(false);
@@ -968,17 +978,27 @@ function Officers() {
                     if (!isCreatingBankAuthorityOrCreditHead) return null;
                   }
 
-                  // Find main authority's bank name
+                  // Find main authority's bank name (normalize so search options do not
+                  // disappear due to casing/spacing, or missing bank_name after save).
+                  const normalizeBankName = (name) =>
+                    String(name || "").trim().toUpperCase();
                   let mainBankName = "";
                   if (isEdit) {
                     const editingOfficer = officers.find((o) => o.id === editId);
                     mainBankName = editingOfficer?.bank_name || "";
+                    if (!mainBankName && editingOfficer?.branch_id) {
+                      const branch = branches.find(
+                        (b) => b.id === editingOfficer.branch_id
+                      );
+                      mainBankName = branch?.bank_name || "";
+                    }
                   } else if (formData.branch_id) {
                     const selectedBranch = branches.find(
                       (b) => b.id === formData.branch_id
                     );
                     mainBankName = selectedBranch?.bank_name || "";
                   }
+                  const normalizedMainBank = normalizeBankName(mainBankName);
 
                   return (
                     <div className="form-group">
@@ -995,11 +1015,19 @@ function Officers() {
                             const isNotCurrentOfficer = isEdit
                               ? officer.id !== editId
                               : true;
-                            // Match same bank as main authority (by bank_name)
+                            // Same bank (trimmed, case-insensitive). If officer row
+                            // lost bank_name, resolve it from branch list.
+                            let officerBankName = officer.bank_name || "";
+                            if (!officerBankName && officer.branch_id) {
+                              const branch = branches.find(
+                                (b) => b.id === officer.branch_id
+                              );
+                              officerBankName = branch?.bank_name || "";
+                            }
                             const sameBank =
-                              mainBankName &&
-                              officer.bank_name &&
-                              officer.bank_name === mainBankName;
+                              !!normalizedMainBank &&
+                              normalizeBankName(officerBankName) ===
+                                normalizedMainBank;
 
                             return (
                               isBankAuthorityOpt &&
@@ -1007,12 +1035,19 @@ function Officers() {
                               sameBank
                             );
                           })
-                          .map((u) => ({
-                            value: u.user_id,
-                            label: [u.name, u.bank_name, u.branch_name]
-                              .filter(Boolean)
-                              .join(" - "),
-                          }))}
+                          .map((u) => {
+                            const bankLabel =
+                              u.bank_name ||
+                              branches.find((b) => b.id === u.branch_id)
+                                ?.bank_name ||
+                              "";
+                            return {
+                              value: u.user_id,
+                              label: [u.name, bankLabel, u.branch_name]
+                                .filter(Boolean)
+                                .join(" - "),
+                            };
+                          })}
                         value={formData.linked_authorities}
                         onChange={(val) =>
                           setFormData({ ...formData, linked_authorities: val })

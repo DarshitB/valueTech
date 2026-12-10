@@ -105,7 +105,17 @@ const officerSlice = createSlice({
       .addCase(editOfficer.fulfilled, (state, action) => {
         const index = state.list.findIndex((o) => o.id === action.payload.id);
         if (index !== -1) {
-          state.list[index] = action.payload;
+          // Merge so create/update response fields (often missing bank_name)
+          // do not wipe list-only fields needed by Linked Authorities same-bank filter.
+          state.list[index] = {
+            ...state.list[index],
+            ...action.payload,
+            bank_name:
+              action.payload.bank_name ?? state.list[index].bank_name,
+            bank_id: action.payload.bank_id ?? state.list[index].bank_id,
+            branch_name:
+              action.payload.branch_name ?? state.list[index].branch_name,
+          };
         }
         toast.success("Officer updated successfully");
       })

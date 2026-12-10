@@ -519,10 +519,33 @@ function Orders() {
   // Filter users by role for officer and manager selection
   const bankOfficers = officers.filter(
     (officer) =>
-      officer.role_name.toUpperCase().includes("BANK OFFICER") ||
-      officer.role_name.toUpperCase().includes("BANK AUTHORITY") ||
-      officer.role_name.toUpperCase().includes("CREDIT HEAD")
+      officer.role_name?.toUpperCase().includes("BANK OFFICER") ||
+      officer.role_name?.toUpperCase().includes("BANK AUTHORITY") ||
+      officer.role_name?.toUpperCase().includes("CREDIT HEAD")
   );
+
+  // Keep assigned officer visible in edit modal even if missing from loaded list
+  const editingOrderForOfficer = (orders || []).find((o) => o.id === editOrderId);
+  const officerSelectOptions = (() => {
+    const options = bankOfficers.map((user) => ({
+      value: user.id,
+      label: `${user.name} (${user.role_name})`,
+    }));
+    const currentOfficerId =
+      formData.officer_id ?? editingOrderForOfficer?.officer_id;
+    if (
+      currentOfficerId &&
+      !options.some((opt) => String(opt.value) === String(currentOfficerId))
+    ) {
+      options.unshift({
+        value: currentOfficerId,
+        label: editingOrderForOfficer?.officer_name
+          ? `${editingOrderForOfficer.officer_name} (Assigned)`
+          : `Officer #${currentOfficerId}`,
+      });
+    }
+    return options;
+  })();
 
   const managers = users.filter((user) =>
     user.role_name.toUpperCase().includes("MANAGER")
@@ -2866,10 +2889,7 @@ function Orders() {
                         <SingleSearchSelect
                           id="officerField"
                           className="search-selector"
-                          options={bankOfficers.map((user) => ({
-                            value: user.id,
-                            label: `${user.name} (${user.role_name})`,
-                          }))}
+                          options={officerSelectOptions}
                           value={formData.officer_id}
                           onChange={(val) => {
                             // Only allow TELECALLER to change this field if they have permission

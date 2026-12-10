@@ -24,10 +24,23 @@ const SingleSearchSelect = ({
   menuPortalTarget,
   menuPosition,
 }) => {
-  // Handle selected value(s)
+  // Handle selected value(s).
+  // Always compare as strings so number/string id mismatches do not blank the UI.
   const selected = isMulti
-    ? options.filter((opt) => value?.includes(opt.value))
+    ? options.filter((opt) =>
+        (value || []).some((v) => String(v) === String(opt.value))
+      )
     : options.find((opt) => String(opt.value) === String(value)) || null;
+
+  // Robust search: trim + case-insensitive match on label (and value as fallback).
+  // Avoids "sometimes not searchable" when labels have odd spacing/casing.
+  const filterOption = (option, rawInput) => {
+    const input = String(rawInput || "").trim().toLowerCase();
+    if (!input) return true;
+    const label = String(option?.label ?? "").toLowerCase();
+    const optionValue = String(option?.value ?? "").toLowerCase();
+    return label.includes(input) || optionValue.includes(input);
+  };
 
   return (
     <Select
@@ -45,6 +58,7 @@ const SingleSearchSelect = ({
       isSearchable
       isClearable
       isMulti={isMulti}
+      filterOption={filterOption}
       placeholder={placeholder || "Select an option..."}
       required={required}
       isDisabled={disabled}

@@ -139,6 +139,28 @@ export default function OrderEditModal({ order, isOpen, onClose, onSuccess }) {
     [officers]
   );
 
+  // Keep the currently assigned officer visible even if missing from the
+  // loaded list (inactive, bank filter, race before fetch finishes).
+  const officerSelectOptions = useMemo(() => {
+    const options = bankOfficers.map((user) => ({
+      value: user.id,
+      label: `${user.name} (${user.role_name})`,
+    }));
+    const currentOfficerId = formData.officer_id ?? order?.officer_id;
+    if (
+      currentOfficerId &&
+      !options.some((opt) => String(opt.value) === String(currentOfficerId))
+    ) {
+      options.unshift({
+        value: currentOfficerId,
+        label: order?.officer_name
+          ? `${order.officer_name} (Assigned)`
+          : `Officer #${currentOfficerId}`,
+      });
+    }
+    return options;
+  }, [bankOfficers, formData.officer_id, order?.officer_id, order?.officer_name]);
+
   const managers = useMemo(
     () =>
       (users || []).filter((user) =>
@@ -220,16 +242,18 @@ export default function OrderEditModal({ order, isOpen, onClose, onSuccess }) {
     if (!users || users.length === 0) {
       dispatch(fetchUsers());
     }
-    if (!officers || officers.length === 0) {
-      dispatch(fetchOfficers());
-    }
+    // Always refresh officers when the modal opens so the assigned officer
+    // is present in options (avoids blank preselect from stale/empty list).
+    dispatch(
+      fetchOfficers(order?.bank_id ? { bankId: order.bank_id } : {})
+    );
   }, [
     isOpen,
     dispatch,
     allChildCategories,
     fieldVerifiers,
     users,
-    officers,
+    order?.bank_id,
   ]);
 
   useEffect(() => {
@@ -722,10 +746,7 @@ export default function OrderEditModal({ order, isOpen, onClose, onSuccess }) {
                       <SingleSearchSelect
                         id="detailsEditOfficer"
                         className="search-selector"
-                        options={bankOfficers.map((user) => ({
-                          value: user.id,
-                          label: `${user.name} (${user.role_name})`,
-                        }))}
+                        options={officerSelectOptions}
                         value={formData.officer_id}
                         onChange={(val) => {
                           if (!isTelecaller) {

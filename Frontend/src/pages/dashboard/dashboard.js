@@ -209,9 +209,9 @@ function Dashboard() {
   // Filter users by role for officer, manager and telecaller selection
   const bankOfficers = officers.filter(
     (officer) =>
-      officer.role_name.toUpperCase().includes("BANK OFFICER") ||
-      officer.role_name.toUpperCase().includes("BANK AUTHORITY") ||
-      officer.role_name.toUpperCase().includes("CREDIT HEAD"),
+      officer.role_name?.toUpperCase().includes("BANK OFFICER") ||
+      officer.role_name?.toUpperCase().includes("BANK AUTHORITY") ||
+      officer.role_name?.toUpperCase().includes("CREDIT HEAD"),
   );
 
   const managers = users.filter((user) =>
@@ -531,6 +531,29 @@ function Dashboard() {
 
   // Helper: is current user a MANAGER editing an existing order?
   const isManagerEditing = isManager && isEdit;
+
+  // Keep assigned officer visible in edit modal even if missing from loaded list
+  const editingOrderForOfficer = (orders || []).find((o) => o.id === editOrderId);
+  const officerSelectOptions = (() => {
+    const options = bankOfficers.map((user) => ({
+      value: user.id,
+      label: `${user.name} (${user.role_name})`,
+    }));
+    const currentOfficerId =
+      formData.officer_id ?? editingOrderForOfficer?.officer_id;
+    if (
+      currentOfficerId &&
+      !options.some((opt) => String(opt.value) === String(currentOfficerId))
+    ) {
+      options.unshift({
+        value: currentOfficerId,
+        label: editingOrderForOfficer?.officer_name
+          ? `${editingOrderForOfficer.officer_name} (Assigned)`
+          : `Officer #${currentOfficerId}`,
+      });
+    }
+    return options;
+  })();
 
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [confirmDeleteName, setConfirmDeleteName] = useState("");
@@ -4629,10 +4652,7 @@ function Dashboard() {
                         <SingleSearchSelect
                           id="officerField"
                           className="search-selector"
-                          options={bankOfficers.map((user) => ({
-                            value: user.id,
-                            label: `${user.name} (${user.role_name})`,
-                          }))}
+                          options={officerSelectOptions}
                           value={formData.officer_id}
                           onChange={(val) => {
                             if (isManagerEditing) return;
