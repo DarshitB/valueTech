@@ -51,11 +51,37 @@ function SpreadsheetRealtimeEditorContent({
   onManualSave,
   restoreInProgressEdit = null,
   onAuthoritativeRevision = null,
+  onSessionReplacedChange = null,
+  onTakeOver = null,
 }) {
+  const takeOverOverlayRef = useRef(null);
   const { localCell, localWorksheetId, publishActiveCell } =
     useSpreadsheetActiveCellPublisher();
-  const { lastAuthoritativeRevision, collaborationProtocol } =
+  const { lastAuthoritativeRevision, collaborationProtocol, sessionReplaced } =
     useSpreadsheetRealtime();
+
+  // Tell the parent (owner of the save queue) so a cut-off tab never saves.
+  useEffect(() => {
+    onSessionReplacedChange?.(sessionReplaced);
+  }, [sessionReplaced, onSessionReplacedChange]);
+
+  // While paused, swallow keyboard/paste input that is not inside the overlay
+  // so nothing can be typed into the stale grid behind it.
+  useEffect(() => {
+    if (!sessionReplaced) return undefined;
+
+    document.activeElement?.blur?.();
+    const block = (event) => {
+      if (takeOverOverlayRef.current?.contains(event.target)) return;
+      event.stopImmediatePropagation();
+      event.preventDefault();
+    };
+    const types = ["keydown", "keypress", "keyup", "paste", "cut", "beforeinput"];
+    types.forEach((type) => window.addEventListener(type, block, true));
+    return () => {
+      types.forEach((type) => window.removeEventListener(type, block, true));
+    };
+  }, [sessionReplaced]);
   const notifyUnsafeUndoBlocked = useCallback(() => {
     toast.info(
       "Nothing left to undo here. A collaborator changed the sheet.",
@@ -107,7 +133,7 @@ function SpreadsheetRealtimeEditorContent({
             className="btn"
             type="button"
             onClick={onManualSave}
-            disabled={editorSaving || !isDirty}
+            disabled={editorSaving || !isDirty || sessionReplaced}
           >
             {editorSaving ? (
               <>
@@ -136,6 +162,35 @@ function SpreadsheetRealtimeEditorContent({
         publishActiveCell={publishActiveCell}
         restoreInProgressEdit={restoreInProgressEdit}
       />
+
+      {sessionReplaced && (
+        <div
+          ref={takeOverOverlayRef}
+          role="alertdialog"
+          aria-live="assertive"
+          style={{
+            position: "absolute",
+            inset: 0,
+            // Above the grid's collaborator name badges and popups.
+            zIndex: 100000,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            background: "rgba(255, 255, 255, 0.85)",
+          }}
+        >
+          <div style={{ textAlign: "center", maxWidth: "420px", padding: "24px" }}>
+            <h5 style={{ marginBottom: "8px" }}>Opened in another tab</h5>
+            <p style={{ marginBottom: "16px" }}>
+              This spreadsheet is open in another tab or device with your
+              account, so this tab is paused. Click below to continue here.
+            </p>
+            <button className="btn" type="button" onClick={onTakeOver}>
+              Click to take over
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -162,6 +217,10 @@ function SpreadsheetEditor() {
   const pendingSaveRef = useRef(false);
   const saveProcessorRunningRef = useRef(false);
   const currentRevisionRef = useRef(0);
+  // Set while this tab was replaced by a newer tab of the same user. A cut-off
+  // tab has stale local data: it must never save (would overwrite newer work).
+  const sessionReplacedRef = useRef(false);
+  const resyncHistoryRef = useRef([]);
   const checkpointsEnabled =
     getSpreadsheetCollaborationConfig().checkpointsEnabled;
   const [saveStatus, setSaveStatus] = useState("idle");
@@ -274,6 +333,9 @@ function SpreadsheetEditor() {
 
   const runSaveQueue = useCallback(
     async (initialForce = false) => {
+      if (sessionReplacedRef.current) {
+        return;
+      }
       if (saveProcessorRunningRef.current) {
         pendingSaveRef.current = true;
         return;
@@ -287,7 +349,10 @@ function SpreadsheetEditor() {
       let staleRetried = false;
 
       try {
-        while (force || dirtyRef.current) {
+        while (
+          (force || dirtyRef.current) &&
+          !sessionReplacedRef.current
+        ) {
           pendingSaveRef.current = false;
           const generationAtSave = changeGenerationRef.current;
 
@@ -390,6 +455,9 @@ function SpreadsheetEditor() {
 
   const saveWorkbook = useCallback(
     ({ force = false } = {}) => {
+      if (sessionReplacedRef.current) {
+        return;
+      }
       if (!force && !dirtyRef.current) {
         return;
       }
@@ -430,6 +498,51 @@ function SpreadsheetEditor() {
     clearAutosaveTimer();
     saveWorkbook({ force: true });
   }, [clearAutosaveTimer, saveWorkbook]);
+
+  const handleSessionReplacedChange = useCallback(
+    (replaced) => {
+      sessionReplacedRef.current = Boolean(replaced);
+      if (replaced) {
+        clearAutosaveTimer();
+      }
+    },
+    [clearAutosaveTimer]
+  );
+
+  // Reload the latest sheet through the normal open path (same as first load).
+  // This remounts the editor, opens a fresh session, and the server then marks
+  // the other tab as replaced.
+  const handleTakeOver = useCallback(() => {
+    clearAutosaveTimer();
+    sessionReplacedRef.current = false;
+    dispatch(fetchSpreadsheetById(id));
+  }, [clearAutosaveTimer, dispatch, id]);
+
+  // Server could not replay the edits this tab missed: reload the latest saved
+  // sheet through the normal open path. Capped so a persistent failure cannot
+  // loop forever (max 3 reloads within 60s, then ask for a manual refresh).
+  const handleResyncRequired = useCallback(() => {
+    if (sessionReplacedRef.current) {
+      return;
+    }
+    const now = Date.now();
+    resyncHistoryRef.current = resyncHistoryRef.current.filter(
+      (time) => now - time < 60_000
+    );
+    if (resyncHistoryRef.current.length >= 3) {
+      toast.error(
+        "Could not sync this spreadsheet automatically. Please refresh the page.",
+        { toastId: "spreadsheet-resync-failed" }
+      );
+      return;
+    }
+    resyncHistoryRef.current.push(now);
+    clearAutosaveTimer();
+    toast.info("Spreadsheet was out of date. Reloading the latest version.", {
+      toastId: "spreadsheet-resync",
+    });
+    dispatch(fetchSpreadsheetById(id));
+  }, [clearAutosaveTimer, dispatch, id]);
 
   const handleSpreadsheetError = useCallback(() => {
     toast.error("Failed to initialize spreadsheet.");
@@ -567,6 +680,7 @@ function SpreadsheetEditor() {
     <SpreadsheetRealtimeProvider
       spreadsheetId={realtimeSpreadsheetId}
       initialRevision={initialRealtimeRevision}
+      onResyncRequired={handleResyncRequired}
     >
       <SpreadsheetSessionColorProvider>
         <SpreadsheetRealtimeEditorContent
@@ -583,6 +697,8 @@ function SpreadsheetEditor() {
           isDirty={isDirty}
           onManualSave={handleManualSave}
           onAuthoritativeRevision={handleAuthoritativeRevision}
+          onSessionReplacedChange={handleSessionReplacedChange}
+          onTakeOver={handleTakeOver}
         />
       </SpreadsheetSessionColorProvider>
     </SpreadsheetRealtimeProvider>

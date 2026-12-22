@@ -22,6 +22,7 @@ const SpreadsheetRealtimeContext = createContext({
   spreadsheetId: null,
   onlineUsers: [],
   isRoomReady: false,
+  sessionReplaced: false,
   collaborationProtocol: "v1",
   collaborationV2Enabled: false,
   durableActiveEnabled: false,
@@ -60,11 +61,15 @@ function teardownSpreadsheetSession(socket, spreadsheetId, joinRoom) {
 export function SpreadsheetRealtimeProvider({
   spreadsheetId,
   initialRevision = null,
+  onResyncRequired = null,
   children,
 }) {
   const [socket, setSocket] = useState(null);
   const [onlineUsers, setOnlineUsers] = useState([]);
   const [isRoomReady, setIsRoomReady] = useState(false);
+  // True when the same user opened this sheet in a newer tab/device. This tab
+  // is no longer in the room: it must not edit, save, or silently rejoin.
+  const [sessionReplaced, setSessionReplaced] = useState(false);
   const [collaborationProtocol, setCollaborationProtocol] = useState("v1");
   const [lastAuthoritativeRevision, setLastAuthoritativeRevision] =
     useState(
@@ -72,6 +77,9 @@ export function SpreadsheetRealtimeProvider({
     );
   const [syncStart, setSyncStart] = useState(null);
   const spreadsheetIdRef = useRef(spreadsheetId);
+  // Parent reloads the sheet when the server cannot replay our missed edits.
+  const onResyncRequiredRef = useRef(onResyncRequired);
+  onResyncRequiredRef.current = onResyncRequired;
   const authoritativeRevisionRef = useRef(
     Number.isSafeInteger(initialRevision) ? initialRevision : null
   );
@@ -132,6 +140,7 @@ export function SpreadsheetRealtimeProvider({
     }
 
     setIsRoomReady(false);
+    setSessionReplaced(false);
 
     const nextSocket = io(SOCKET_URL, {
       auth: { token },
@@ -141,6 +150,7 @@ export function SpreadsheetRealtimeProvider({
 
     let tornDown = false;
     let allowPresenceSync = true;
+    let sessionReplacedLocal = false;
     let pendingJoinRequestId = null;
     let presenceFallbackTimer = null;
     let presenceSyncTimer = null;
@@ -177,6 +187,9 @@ export function SpreadsheetRealtimeProvider({
     };
 
     const joinRoom = () => {
+      // A replaced tab must never auto-rejoin (e.g. after a network blip):
+      // that would kick the newer tab and ping-pong. Only "take over" rejoins.
+      if (sessionReplacedLocal) return;
       setIsRoomReady(false);
       setSyncStart(null);
       const requestId = createSpreadsheetRequestId("join");
@@ -310,7 +323,15 @@ export function SpreadsheetRealtimeProvider({
         setIsRoomReady(false);
       }
 
+      if (payload.code === "REPLAY_UNAVAILABLE") {
+        // Too many missed edits (or history pruned): catch up by reloading the
+        // latest saved sheet instead of leaving this tab silently dead.
+        onResyncRequiredRef.current?.(payload);
+      }
+
       if (payload.code === "SPREADSHEET_SESSION_REPLACED") {
+        sessionReplacedLocal = true;
+        setSessionReplaced(true);
         allowPresenceSync = false;
         if (presenceSyncTimer) {
           clearInterval(presenceSyncTimer);
@@ -387,6 +408,7 @@ export function SpreadsheetRealtimeProvider({
         spreadsheetId: spreadsheetId || null,
         onlineUsers,
         isRoomReady,
+        sessionReplaced,
         collaborationProtocol,
         collaborationV2Enabled: collaborationConfig.v2Enabled,
         durableActiveEnabled: collaborationConfig.durableActiveEnabled,
@@ -401,6 +423,7 @@ export function SpreadsheetRealtimeProvider({
       spreadsheetId,
       onlineUsers,
       isRoomReady,
+      sessionReplaced,
       collaborationProtocol,
       collaborationConfig.v2Enabled,
       collaborationConfig.durableActiveEnabled,

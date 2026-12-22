@@ -58,6 +58,8 @@ import { installHyperlinkClickOpen } from "./hyperlinkClickOpen";
 import { overlayInProgressEdit, buildCommittedSetRangeValuesParams } from "./inProgressEditSnapshot";
 import { suppressClipboardPermissionWarning } from "./clipboardPermissionWarning";
 import { installDeleteSheetConfirmName } from "./deleteSheetConfirmName";
+import { installFitSelectedHeaderResize } from "./fitSelectedHeaderResize";
+import { installFilterInStartTab } from "./filterInStartTab";
 import "./styles.css";
 
 function getEditLocation(params) {
@@ -778,6 +780,18 @@ const CompanySpreadsheet = forwardRef(function CompanySpreadsheet(
           return true;
         }
 
+        try {
+          if (
+            localStorage.getItem("rtDebug") === "1" &&
+            normalizedCommandId.startsWith("sheet.")
+          ) {
+            // eslint-disable-next-line no-console
+            console.info("[RT-DEBUG receive]", normalizedCommandId, commandParams);
+          }
+        } catch {
+          // diagnostics must never affect editing
+        }
+
         isApplyingRemoteCommandLocalRef.current = true;
         if (isApplyingRemoteCommandRef) {
           isApplyingRemoteCommandRef.current = true;
@@ -1012,6 +1026,8 @@ const CompanySpreadsheet = forwardRef(function CompanySpreadsheet(
     let hyperlinkClickOpenDisposable = () => {};
     let clipboardPermissionWarningDisposable = () => {};
     let deleteSheetConfirmNameDisposable = () => {};
+    let fitSelectedHeaderResizeDisposable = () => {};
+    let filterInStartTabDisposable = () => {};
 
     setIsInitializing(true);
     inProgressEditRef.current = null;
@@ -1131,6 +1147,9 @@ const CompanySpreadsheet = forwardRef(function CompanySpreadsheet(
         suppressClipboardPermissionWarning(univerAPI);
       deleteSheetConfirmNameDisposable =
         installDeleteSheetConfirmName(univerAPI);
+      fitSelectedHeaderResizeDisposable =
+        installFitSelectedHeaderResize(univerAPI);
+      filterInStartTabDisposable = installFilterInStartTab(univerAPI);
       selectionFillHandleDisposable = installLargerSelectionFillHandle(
         univerAPI,
         () => selectionBorderColorRef.current
@@ -1167,6 +1186,20 @@ const CompanySpreadsheet = forwardRef(function CompanySpreadsheet(
         schedulePresenceResync();
       };
 
+      // Temporary diagnostics: run `localStorage.rtDebug = "1"` in the browser
+      // console and reload to log why each sheet command is / is not published.
+      const rtDebug = (decision, event) => {
+        try {
+          if (localStorage.getItem("rtDebug") !== "1") return;
+          const id = String(event?.id ?? "");
+          if (!id.startsWith("sheet.")) return;
+          // eslint-disable-next-line no-console
+          console.info("[RT-DEBUG send]", decision, id, event?.options || {});
+        } catch {
+          // diagnostics must never affect editing
+        }
+      };
+
       const notifyRealtimeCommand = (event = {}) => {
         const isFormulaEngineEvent = isLocalFormulaResultRelay(event);
 
@@ -1178,6 +1211,7 @@ const CompanySpreadsheet = forwardRef(function CompanySpreadsheet(
           isFormulaEngineEvent &&
           event?.options?.applyFormulaCalculationResult !== true
         ) {
+          rtDebug("SKIP formula/onlyLocal", event);
           return;
         }
 
@@ -1215,6 +1249,7 @@ const CompanySpreadsheet = forwardRef(function CompanySpreadsheet(
         }
 
         if (shouldSkipLocalRealtimeCommandPublish()) {
+          rtDebug("SKIP applying-remote", event);
           return;
         }
 
@@ -1228,10 +1263,12 @@ const CompanySpreadsheet = forwardRef(function CompanySpreadsheet(
             safeUndoEnabled: safeUndoEnabledRef.current,
           })
         ) {
+          rtDebug("SKIP local-only", event);
           return;
         }
 
         if (isFormulaEngineEvent) {
+          rtDebug("SKIP formula-event", event);
           return;
         }
 
@@ -1245,8 +1282,10 @@ const CompanySpreadsheet = forwardRef(function CompanySpreadsheet(
         // Publish only commands that actually changed workbook contents.
         // This keeps cursor/selection/focus/viewport commands local.
         if (!workbookChanged) {
+          rtDebug("SKIP no-workbook-change", event);
           return;
         }
+        rtDebug("PUBLISH", event);
 
         // Sheet add/delete/rename does not fire SheetValueChanged, so cell-only
         // autosave would leave those tab changes unsaved across refresh.
@@ -1627,6 +1666,8 @@ const CompanySpreadsheet = forwardRef(function CompanySpreadsheet(
       hyperlinkClickOpenDisposable?.();
       clipboardPermissionWarningDisposable?.();
       deleteSheetConfirmNameDisposable?.();
+      fitSelectedHeaderResizeDisposable?.();
+      filterInStartTabDisposable?.();
       restoreUniverRangeRecalcRef.current?.();
       restoreUniverRangeRecalcRef.current = () => {};
       formulaCalculationControllerRef.current?.dispose();

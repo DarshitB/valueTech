@@ -22,6 +22,7 @@ import {
   loadSpreadsheetOutbox,
 } from "../realtime/spreadsheet/collaborationOutbox";
 import { isServerRelayableRealtimeCommand } from "@spreadsheet-wrapper/realtime/localOnlyCommands";
+import { splitOversizedSetRangeValuesParams } from "../realtime/spreadsheet/commandChunking";
 
 /**
  * client_sequence must stay unique while the server still remembers this
@@ -362,6 +363,19 @@ export function useSpreadsheetWorkbookPublisher({
               protocol: isAuthoritativeV2 ? "v2" : "v1-offline-queue",
               ack_latency_ms: ackLatencyMs,
             });
+            try {
+              if (localStorage.getItem("rtDebug") === "1") {
+                // eslint-disable-next-line no-console
+                console.info(
+                  "[RT-DEBUG rejected]",
+                  response?.code || "UNKNOWN",
+                  nextCommand.commandId,
+                  response?.details || response?.message || ""
+                );
+              }
+            } catch {
+              // diagnostics must never affect publishing
+            }
             // Retrying can never succeed for this code, and the head would
             // block every later command behind it.
             if (response?.code === "COMMAND_NOT_ALLOWED") {
@@ -507,25 +521,35 @@ export function useSpreadsheetWorkbookPublisher({
       return;
     }
 
-    const operationId = useReliableOutbox
-      ? createSpreadsheetRequestId("command")
-      : null;
-    const queued = enqueueLocalCommand(
-      syncCoordinator,
-      useReliableOutbox
-        ? {
-            commandId: commandPayload?.commandId,
-            commandParams: commandPayload?.commandParams ?? null,
-            operationId,
-            requestId: operationId,
-            clientId: clientIdRef.current,
-            clientSequence: nextSpreadsheetClientSequence(currentUserId),
-          }
-        : {
-            commandId: commandPayload?.commandId,
-            commandParams: commandPayload?.commandParams ?? null,
-          }
+    // A huge paste is one oversized command the server would reject. Split it
+    // into ordered pieces; anything small or non-paste stays a single command.
+    const paramChunks = splitOversizedSetRangeValuesParams(
+      commandId,
+      commandPayload?.commandParams ?? null
     );
+    let queued = false;
+    paramChunks.forEach((chunkParams) => {
+      const operationId = useReliableOutbox
+        ? createSpreadsheetRequestId("command")
+        : null;
+      const chunkQueued = enqueueLocalCommand(
+        syncCoordinator,
+        useReliableOutbox
+          ? {
+              commandId: commandPayload?.commandId,
+              commandParams: chunkParams ?? null,
+              operationId,
+              requestId: operationId,
+              clientId: clientIdRef.current,
+              clientSequence: nextSpreadsheetClientSequence(currentUserId),
+            }
+          : {
+              commandId: commandPayload?.commandId,
+              commandParams: chunkParams ?? null,
+            }
+      );
+      queued = queued || chunkQueued;
+    });
     if (!queued) {
       return;
     }

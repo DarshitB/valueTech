@@ -8,6 +8,8 @@ import { UniverSheetsCorePreset } from "@univerjs/preset-sheets-core";
 import UniverPresetSheetsCoreEnUS from "@univerjs/preset-sheets-core/locales/en-US";
 import { UniverSheetsDataValidationPreset } from "@univerjs/preset-sheets-data-validation";
 import UniverPresetSheetsDataValidationEnUS from "@univerjs/preset-sheets-data-validation/locales/en-US";
+import { UniverSheetsFilterPreset } from "@univerjs/preset-sheets-filter";
+import UniverPresetSheetsFilterEnUS from "@univerjs/preset-sheets-filter/locales/en-US";
 import { UniverSheetsFindReplacePreset } from "@univerjs/preset-sheets-find-replace";
 import UniverPresetSheetsFindReplaceEnUS from "@univerjs/preset-sheets-find-replace/locales/en-US";
 import { UniverSheetsHyperLinkPreset } from "@univerjs/preset-sheets-hyper-link";
@@ -17,6 +19,7 @@ import { installSmoothSheetPaint } from "./smoothSheetPaint";
 
 import "@univerjs/preset-sheets-core/lib/index.css";
 import "@univerjs/preset-sheets-data-validation/lib/index.css";
+import "@univerjs/preset-sheets-filter/lib/index.css";
 import "@univerjs/preset-sheets-find-replace/lib/index.css";
 import "@univerjs/preset-sheets-hyper-link/lib/index.css";
 
@@ -36,6 +39,7 @@ export function createCompanyUniver(container) {
       [LocaleType.EN_US]: mergeLocales(
         UniverPresetSheetsCoreEnUS,
         UniverPresetSheetsDataValidationEnUS,
+        UniverPresetSheetsFilterEnUS,
         UniverPresetSheetsFindReplaceEnUS,
         UniverPresetSheetsHyperLinkEnUS
       ),
@@ -50,6 +54,7 @@ export function createCompanyUniver(container) {
         },
       }),
       UniverSheetsDataValidationPreset(),
+      UniverSheetsFilterPreset(),
       UniverSheetsFindReplacePreset(),
       UniverSheetsHyperLinkPreset(),
     ],
