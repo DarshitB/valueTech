@@ -7,6 +7,24 @@ const auth = require("../../middleware/auth"); // Middleware to verify JWT token
 const checkPermission = require("../../middleware/permission"); // Middleware to verify user has required permission
 const beforeUpdateLogger = require("../../middleware/beforeUpdateLogger"); // Middleware to store old data before update for logging
 const activityLogger = require("../../middleware/activityLogger"); // Middleware to log user's activity (create, update, delete)
+const { PROTECTED_ROLE } = require("../../constants/protectedRoles");
+const {
+  roleHasPermission,
+} = require("../../services/spreadsheets/spreadsheetAccessPolicy");
+
+// Picker is used by both add and edit.
+const checkAddOrEditVerifier = async (req, res, next) => {
+  const { role_id, role_name } = req.user;
+  if (role_name === PROTECTED_ROLE) return next();
+  const canAdd = await roleHasPermission(role_id, "add_field_verifier");
+  const canEdit = await roleHasPermission(role_id, "edit_field_verifier");
+  if (!canAdd && !canEdit) {
+    return res
+      .status(403)
+      .json({ message: "Forbidden: You lack this permission" });
+  }
+  next();
+};
 
 // Apply authentication middleware to all field verifier routes
 router.use(auth);
@@ -14,6 +32,12 @@ router.use(auth);
 /* ------------------------ FIELD VERIFIER ROUTES ------------------------ */
 
 router.get("/", fieldVerifierController.getAll);
+// Must stay before /:id, otherwise "location-options" is treated as an id
+router.get(
+  "/location-options",
+  checkAddOrEditVerifier,
+  fieldVerifierController.locationOptions
+);
 router.get("/:id", fieldVerifierController.getById);
 router.post("/check-username", fieldVerifierController.checkUsernameExistence);
 router.post("/check-mobile", fieldVerifierController.findByMobile);

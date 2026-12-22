@@ -1,6 +1,8 @@
 const FieldVerifier = require("../../models/fieldVerifier/portal_operations");
+const verifierLocations = require("../../models/fieldVerifier/verifierLocations");
 const User = require("../../models/user/user");
 const City = require("../../models/location/city");
+const db = require("../../../db");
 const bcrypt = require("bcrypt");
 const {
   NotFoundError,
@@ -8,11 +10,99 @@ const {
   BadRequestError,
 } = require("../../utils/customErrors");
 
+const locationKey = (cityId, areaId) => `${cityId}:${areaId || ""}`;
+
+// Optional KM rate: empty is null. Otherwise 0 to 99999.99, max 2 decimals.
+const parseKmRate = (value) => {
+  if (value === undefined) return undefined;
+  if (value === null || String(value).trim() === "") return null;
+  const raw = String(value).trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(raw)) {
+    throw new BadRequestError(
+      "KM rate must be a number from 0 to 99999.99, with up to 2 decimals."
+    );
+  }
+  const num = Number(raw);
+  if (num < 0 || num > 99999.99) {
+    throw new BadRequestError(
+      "KM rate must be a number from 0 to 99999.99, with up to 2 decimals."
+    );
+  }
+  return raw;
+};
+
+const attachLocations = async (rows) => {
+  const list = Array.isArray(rows) ? rows : [rows];
+  const map = await verifierLocations.getForVerifiers(
+    list.filter(Boolean).map((r) => r.id)
+  );
+  const out = list.map((row) => {
+    if (!row) return row;
+    return {
+      ...row,
+      km_rate: row.km_rate ?? null,
+      locations: map[row.id] || [],
+    };
+  });
+  return Array.isArray(rows) ? out : out[0];
+};
+
+const cityNameOf = async (cityId) => {
+  if (!cityId) return null;
+  const city = await City.findById(cityId);
+  return city?.name || null;
+};
+
+// Resolve locations for create/update.
+// locations sent: use them. Missing on update: keep saved. Old caller with only city_id: one whole city.
+const resolveLocations = async (body, { isUpdate, existingLocations }, trx) => {
+  if (body.locations !== undefined) {
+    const saved = new Set(
+      (existingLocations || []).map((l) => locationKey(l.city_id, l.area_id))
+    );
+    return verifierLocations.normalize(body.locations, trx, saved);
+  }
+  if (isUpdate) {
+    if (body.city_id !== undefined && body.city_id !== null && body.city_id !== "") {
+      return verifierLocations.normalize(
+        [{ city_id: body.city_id, area_id: null }],
+        trx
+      );
+    }
+    return null; // keep saved
+  }
+  if (body.city_id !== undefined && body.city_id !== null && body.city_id !== "") {
+    return verifierLocations.normalize(
+      [{ city_id: body.city_id, area_id: null }],
+      trx
+    );
+  }
+  return []; // backend allows empty; frontend requires at least one
+};
+
 // Get all field verifiers (not soft-deleted) with role-based filtering
 exports.getAll = async (req, res, next) => {
   try {
     const verifiers = await FieldVerifier.findAll(req.user);
-    res.json(verifiers);
+    res.json(await attachLocations(verifiers));
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Picker: paged cities and areas
+exports.locationOptions = async (req, res, next) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    let limit = Number(req.query.limit) || 30;
+    if (!Number.isInteger(limit) || limit < 1) limit = 30;
+    if (limit > 100) limit = 100;
+    const result = await verifierLocations.searchOptions({
+      search: req.query.search || "",
+      page,
+      limit,
+    });
+    res.json(result);
   } catch (err) {
     next(err);
   }
@@ -24,7 +114,7 @@ exports.getById = async (req, res, next) => {
     const { id } = req.params;
     const verifier = await FieldVerifier.findById(id, req.user);
     if (!verifier) throw new NotFoundError("Field Verifier not found");
-    res.json(verifier);
+    res.json(await attachLocations(verifier));
   } catch (err) {
     next(err);
   }
@@ -82,7 +172,6 @@ exports.create = async (req, res, next) => {
       username,
       mobile,
       password,
-      city_id,
       upi_id,
       bank_name,
       verifier_name_in_bank,
@@ -93,11 +182,15 @@ exports.create = async (req, res, next) => {
       created_by,
     } = req.body;
 
-    if (!name || !username || !mobile || !password || !city_id) {
+    if (!name || !username || !mobile || !password) {
       throw new BadRequestError(
-        "Name, mobile, username, password, and city are required."
+        "Name, mobile, username, and password are required."
       );
     }
+
+    const kmRate = parseKmRate(
+      req.body.km_rate === undefined ? null : req.body.km_rate
+    );
 
     // Check if username already exists
     const existingUsername = await FieldVerifier.findByUsername(username);
@@ -113,39 +206,54 @@ exports.create = async (req, res, next) => {
 
     const hash = await bcrypt.hash(password, 10);
 
-    const [verifier] = await FieldVerifier.create({
-      name,
-      username,
-      mobile,
-      password: hash,
-      city_id,
-      upi_id,
-      bank_name,
-      verifier_name_in_bank,
-      bank_address,
-      bank_account_type,
-      bank_account_number,
-      bank_IFSC_code,
-      created_by:
-        created_by !== undefined && created_by !== null
-          ? created_by
-          : req.user?.id,
-      created_at: new Date(),
+    const verifierId = await db.transaction(async (trx) => {
+      const rows = await resolveLocations(req.body, { isUpdate: false }, trx);
+
+      const [verifier] = await FieldVerifier.create(
+        {
+          name,
+          username,
+          mobile,
+          password: hash,
+          city_id: null,
+          upi_id,
+          km_rate: kmRate,
+          bank_name,
+          verifier_name_in_bank,
+          bank_address,
+          bank_account_type,
+          bank_account_number,
+          bank_IFSC_code,
+          created_by:
+            created_by !== undefined && created_by !== null
+              ? created_by
+              : req.user?.id,
+          created_at: new Date(),
+        },
+        trx
+      );
+
+      await verifierLocations.replaceForVerifier(verifier.id, rows, trx);
+      const cityId = await verifierLocations.computeCityId(
+        verifier.id,
+        null,
+        trx
+      );
+      await FieldVerifier.update(verifier.id, { city_id: cityId }, trx);
+      return verifier.id;
     });
 
-    res.locals.newRecordId = verifier.id;
+    res.locals.newRecordId = verifierId;
 
+    const verifier = await db("field_verifiers").where({ id: verifierId }).first();
     const creator = await User.findById(verifier.created_by);
-    const verifierCity = await City.findById(verifier.city_id);
-
-    // Destructure password out to avoid exposing it
     const { password: _, ...safeData } = verifier;
 
-    const enriched = {
+    const enriched = await attachLocations({
       ...safeData,
-      city_name: verifierCity?.name || null,
+      city_name: await cityNameOf(verifier.city_id),
       created_by: creator?.name || null,
-    };
+    });
 
     res.status(201).json(enriched);
   } catch (err) {
@@ -165,7 +273,6 @@ exports.update = async (req, res, next) => {
       username,
       mobile,
       password,
-      city_id,
       upi_id,
       is_active,
       bank_name,
@@ -179,6 +286,8 @@ exports.update = async (req, res, next) => {
 
     const existing = await FieldVerifier.findById(id, req.user);
     if (!existing) throw new NotFoundError("Field Verifier not found");
+
+    const kmRate = parseKmRate(req.body.km_rate);
 
     // Check if username is being changed and if the new username already exists
     if (username && username !== existing.username) {
@@ -196,11 +305,13 @@ exports.update = async (req, res, next) => {
       }
     }
 
+    const existingLocations =
+      (await verifierLocations.getForVerifiers([Number(id)]))[Number(id)] || [];
+
     const updatedData = {
       name,
       username,
       mobile,
-      city_id,
       upi_id,
       is_active,
       bank_name,
@@ -212,6 +323,7 @@ exports.update = async (req, res, next) => {
       updated_by: req.user?.id,
       updated_at: new Date(),
     };
+    if (kmRate !== undefined) updatedData.km_rate = kmRate;
 
     // Only update created_by when explicitly provided and non-null
     if (created_by !== undefined && created_by !== null) {
@@ -222,21 +334,39 @@ exports.update = async (req, res, next) => {
       updatedData.password = await bcrypt.hash(password, 10);
     }
 
-    const [updated] = await FieldVerifier.update(id, updatedData);
+    await db.transaction(async (trx) => {
+      const rows = await resolveLocations(
+        req.body,
+        { isUpdate: true, existingLocations },
+        trx
+      );
+      await FieldVerifier.update(id, updatedData, trx);
+      if (rows !== null) {
+        await verifierLocations.replaceForVerifier(id, rows, trx);
+      }
+      const current = await trx("field_verifiers").where({ id }).first("city_id");
+      const cityId = await verifierLocations.computeCityId(
+        id,
+        current?.city_id,
+        trx
+      );
+      await FieldVerifier.update(id, { city_id: cityId }, trx);
+    });
+
+    const [updated] = await db("field_verifiers").where({ id }).select("*");
 
     const creator = await User.findById(updated.created_by);
     const editor = await User.findById(updated.updated_by);
-    const verifierCity = await City.findById(updated.city_id);
 
     // Destructure password out to avoid exposing it
     const { password: _, ...safeData } = updated;
 
-    const enriched = {
+    const enriched = await attachLocations({
       ...safeData,
-      city_name: verifierCity?.name || null,
+      city_name: await cityNameOf(updated.city_id),
       created_by: creator?.name || null,
       updated_by: editor?.name || null,
-    };
+    });
 
     res.json(enriched);
   } catch (err) {
@@ -251,7 +381,6 @@ exports.update = async (req, res, next) => {
 exports.toggleActiveStatus = async (req, res, next) => {
   try {
     const { id } = req.params;
-    /* console.log("it is in this"); */
     const existing = await FieldVerifier.findById(id, req.user);
     if (!existing) throw new NotFoundError("Field Verifier not found");
 
@@ -259,16 +388,15 @@ exports.toggleActiveStatus = async (req, res, next) => {
 
     const editor = await User.findById(req.user?.id);
     const creator = await User.findById(updated.created_by);
-    const verifierCity = await City.findById(updated.city_id);
 
     const { password: _, ...safeData } = updated;
 
-    const enriched = {
+    const enriched = await attachLocations({
       ...safeData,
-      city_name: verifierCity?.name || null,
+      city_name: await cityNameOf(updated.city_id),
       created_by: creator?.name || null,
       updated_by: editor?.name || null,
-    };
+    });
 
     res.json(enriched);
   } catch (err) {

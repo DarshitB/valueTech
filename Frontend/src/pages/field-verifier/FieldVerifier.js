@@ -9,7 +9,6 @@ import {
   checkFieldVerifierByUsername,
   toggleFieldVerifierStatus,
 } from "../../redux/reducers/fieldVerifierReducer";
-import { fetchCities } from "../../redux/reducers/cityReducer";
 import { fetchOrders } from "../../redux/reducers/orderReducer";
 import { fetchUsers } from "../../redux/reducers/userReducer";
 import CustomDataTable from "../../components/CustomDataTable";
@@ -25,6 +24,7 @@ import { selectPermissions } from "../../redux/selectors/authSelectors";
 import { hasPermission } from "../../utils/permissionUtils";
 import { toast } from "react-toastify";
 import SingleSearchSelect from "../../components/SingleSearchSelect"; // Make sure this path is correct
+import LocationMultiSelect from "../../components/LocationMultiSelect";
 
 function FieldVerifiers() {
   const dispatch = useDispatch();
@@ -35,7 +35,6 @@ function FieldVerifiers() {
   );
   /*  console.log(fieldVerifiers); */
   const { list: users } = useSelector((state) => state.users);
-  const { list: cities } = useSelector((state) => state.cities); // Fetch cities
   const { list: orders } = useSelector((state) => state.orders);
 
   // Function to mask mobile number based on permission
@@ -56,7 +55,8 @@ function FieldVerifiers() {
     mobile: "",
     password: "",
     confirm_password: "",
-    city_id: null,
+    locations: [],
+    km_rate: "",
     upi_id: "",
 
     // New optional fields
@@ -81,7 +81,6 @@ function FieldVerifiers() {
 
   useEffect(() => {
     dispatch(fetchFieldVerifiers());
-    dispatch(fetchCities());
     dispatch(fetchOrders());
     dispatch(fetchUsers());
   }, [dispatch]);
@@ -151,7 +150,8 @@ function FieldVerifiers() {
       mobile: "",
       password: "",
       confirm_password: "",
-      city_id: null,
+      locations: [],
+      km_rate: "",
       upi_id: "",
 
       // New optional fields
@@ -185,7 +185,16 @@ function FieldVerifiers() {
         : getMaskedMobile(verifier.mobile),
       password: "",
       confirm_password: "",
-      city_id: verifier.city_id || null,
+      locations: (verifier.locations || []).map((loc) => ({
+        city_id: loc.city_id,
+        area_id: loc.area_id || null,
+        label: loc.label,
+        inactive: !!loc.inactive,
+      })),
+      km_rate:
+        verifier.km_rate === null || verifier.km_rate === undefined
+          ? ""
+          : String(verifier.km_rate),
       upi_id: verifier.upi_id || "",
 
       bank_name: verifier.bank_name || "",
@@ -210,8 +219,16 @@ function FieldVerifiers() {
       if (!formData.mobile || !mobileRegex.test(formData.mobile))
         return toast.error("Valid mobile required.");
     }
-    if (!formData.upi_id.trim()) return toast.error("UPI ID is required.");
-    if (!formData.city_id) return toast.error("City selection is required.");
+    if (!formData.locations || formData.locations.length === 0)
+      return toast.error("At least one location is required.");
+    const kmRaw = String(formData.km_rate ?? "").trim();
+    if (kmRaw) {
+      if (!/^\d+(\.\d{1,2})?$/.test(kmRaw) || Number(kmRaw) > 99999.99) {
+        return toast.error(
+          "KM rate must be a number from 0 to 99999.99, with up to 2 decimals."
+        );
+      }
+    }
 
     if (!isEdit && (!formData.password || !formData.confirm_password)) {
       return toast.error("Password and confirm password are required.");
@@ -230,7 +247,11 @@ function FieldVerifiers() {
       name: formData.name,
       username: formData.username,
       upi_id: formData.upi_id,
-      city_id: formData.city_id,
+      km_rate: kmRaw === "" ? null : kmRaw,
+      locations: formData.locations.map((loc) => ({
+        city_id: loc.city_id,
+        area_id: loc.area_id || null,
+      })),
 
       // Optional fields (will send even if empty)
       bank_name: formData.bank_name,
@@ -368,7 +389,9 @@ function FieldVerifiers() {
                 <th style={{ width: "200px" }}>Name</th>
                 <th style={{ width: "200px" }}>Username</th>
                 <th style={{ width: "125px" }}>Mobile</th>
-                <th style={{ width: "125px" }}>City</th>
+                <th style={{ width: "220px" }}>Locations</th>
+                <th style={{ width: "100px" }}>KM rate</th>
+                <th style={{ width: "140px" }}>UPI ID</th>
                 <th style={{ width: "125px" }}>Orders</th>
                 <th>Created By/Manager</th>
                 <th style={{ width: "125px" }}>Updated By</th>
@@ -382,7 +405,28 @@ function FieldVerifiers() {
                 <td>{verifier.name}</td>
                 <td>{verifier.username}</td>
                 <td>{getMaskedMobile(verifier.mobile)}</td>
-                <td>{verifier.city_name}</td>
+                <td>
+                  {(() => {
+                    const labels = (verifier.locations || []).map((l) => l.label);
+                    if (!labels.length) return "-";
+                    const full = labels.join(", ");
+                    if (labels.length <= 2) return full;
+                    return (
+                      <>
+                        {`${labels.slice(0, 2).join(", ")} +${labels.length - 2} more`}
+                        <span style={{ display: "none" }}>{full}</span>
+                      </>
+                    );
+                  })()}
+                </td>
+                <td>
+                  {verifier.km_rate === null ||
+                  verifier.km_rate === undefined ||
+                  verifier.km_rate === ""
+                    ? "-"
+                    : verifier.km_rate}
+                </td>
+                <td>{verifier.upi_id ? verifier.upi_id : "-"}</td>
                 <td>
                   {fieldVerifierOrderCounts[verifier.id] || 0}
                 </td>
@@ -555,25 +599,28 @@ function FieldVerifiers() {
                   </div>
 
                   <div className="form-group">
-                    <label>City</label>
-                    {cities.length === 0 ? (
-                      <p className="text-red-500">
-                        No cities available or failed to load.
-                      </p>
-                    ) : (
-                      <SingleSearchSelect
-                        className="search-selector"
-                        options={cities.map((city) => ({
-                          value: city.id,
-                          label: city.name,
-                        }))}
-                        value={formData.city_id}
-                        onChange={(val) =>
-                          setFormData({ ...formData, city_id: val })
-                        }
-                        placeholder="Select city"
-                      />
-                    )}
+                    <label>Locations</label>
+                    <LocationMultiSelect
+                      value={formData.locations}
+                      onChange={(locations) =>
+                        setFormData({ ...formData, locations })
+                      }
+                      placeholder="Select locations"
+                    />
+                  </div>
+                </div>
+                <div className="form-group-row">
+                  <div className="form-group">
+                    <label>KM rate</label>
+                    <input
+                      className="form-field"
+                      value={formData.km_rate}
+                      inputMode="decimal"
+                      placeholder="Optional"
+                      onChange={(e) =>
+                        setFormData({ ...formData, km_rate: e.target.value })
+                      }
+                    />
                   </div>
                 </div>
                 <div className="form-group-row">
@@ -731,7 +778,8 @@ function FieldVerifiers() {
                 mobile: "",
                 password: "",
                 confirm_password: "",
-                city_id: null,
+                locations: [],
+                km_rate: "",
                 upi_id: "",
                 // New optional fields
                 bank_name: "",

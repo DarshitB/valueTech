@@ -1,6 +1,8 @@
 const City = require("../../models/location/city");
 const Area = require("../../models/area/area");
 const User = require("../../models/user/user");
+const verifierLocations = require("../../models/fieldVerifier/verifierLocations");
+const db = require("../../../db");
 const {
   NotFoundError,
   ConflictError,
@@ -122,7 +124,14 @@ exports.softDelete = async (req, res, next) => {
       throw new ConflictError("Delete its areas first");
     }
 
-    await City.softDelete(id, req.user.id);
+    await db.transaction(async (trx) => {
+      await trx("cities").where({ id }).update({
+        deleted_at: new Date(),
+        deleted_by: req.user.id,
+      });
+      // Soft delete does not cascade. Drop this city and its areas from verifier locations.
+      await verifierLocations.removeCity(id, trx);
+    });
     res.status(204).json({ message: "City deleted successfully." });
   } catch (err) {
     next(err);

@@ -23,6 +23,7 @@ const portal_operations = {
         "field_verifiers.city_id",
         "cities.name as city_name",
         "field_verifiers.upi_id",
+        "field_verifiers.km_rate",
         "field_verifiers.is_active",
         "field_verifiers.created_at",
         "created_user.name as created_by",
@@ -67,6 +68,7 @@ const portal_operations = {
         "field_verifiers.city_id",
         "cities.name as city_name",
         "field_verifiers.upi_id",
+        "field_verifiers.km_rate",
         "field_verifiers.is_active",
         "field_verifiers.created_at",
         "created_user.name as created_by",
@@ -107,11 +109,11 @@ const portal_operations = {
       .first(),
 
   // Create a new field verifier
-  create: (data) => db("field_verifiers").insert(data).returning("*"),
+  create: (data, trx) => (trx || db)("field_verifiers").insert(data).returning("*"),
 
   // Update a field verifier by ID
-  update: (id, data) =>
-    db("field_verifiers").where({ id }).update(data).returning("*"),
+  update: (id, data, trx) =>
+    (trx || db)("field_verifiers").where({ id }).update(data).returning("*"),
 
   // Toggle is_active field
   toggleActiveStatus: async (id) =>
