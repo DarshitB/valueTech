@@ -2,6 +2,7 @@ import { configureStore } from "@reduxjs/toolkit";
 import authReducer from "./reducers/authReducer";
 import stateReducer from "./reducers/stateReducer";
 import cityReducer from "./reducers/cityReducer";
+import areaReducer from "./reducers/areaReducer";
 import roleReducer from "./reducers/roleReducer";
 import userReducer from "./reducers/userReducer";
 import permissionReducer from "./reducers/permissionReducer";
@@ -28,6 +29,7 @@ const store = configureStore({
     auth: authReducer,
     states: stateReducer,
     cities: cityReducer,
+    areas: areaReducer,
     roles: roleReducer,
     users: userReducer,
     permission: permissionReducer,

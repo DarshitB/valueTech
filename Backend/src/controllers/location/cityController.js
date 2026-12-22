@@ -1,4 +1,5 @@
 const City = require("../../models/location/city");
+const Area = require("../../models/area/area");
 const User = require("../../models/user/user");
 const {
   NotFoundError,
@@ -113,6 +114,13 @@ exports.softDelete = async (req, res, next) => {
 
     const existing = await City.findById(id);
     if (!existing) throw new NotFoundError("City not found");
+
+    // A city that still has areas cannot be deleted
+    const areaCount = await Area.countActiveByCity(id);
+    if (areaCount > 0) {
+      res.locals.skipActivityLog = true; // nothing was deleted, do not log it
+      throw new ConflictError("Delete its areas first");
+    }
 
     await City.softDelete(id, req.user.id);
     res.status(204).json({ message: "City deleted successfully." });

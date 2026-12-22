@@ -22,6 +22,7 @@ const childCategoryRoutes = require("./routes/category/childCategoryRoutes");
 
 // Location routes
 const cityRoutes = require("./routes/location/cityRoutes");
+const areaRoutes = require("./routes/area/areaRoutes");
 const stateRoutes = require("./routes/location/stateRoutes");
 
 // User routes
@@ -160,6 +161,7 @@ app.use("/api/users", userRoutes);
 app.use("/api/permissions", permissionRoutes);
 app.use("/api/states", stateRoutes);
 app.use("/api/cities", cityRoutes);
+app.use("/api/areas", areaRoutes);
 app.use("/api/bank", bankRoutes);
 app.use("/api/bank-branch", bankBranchRoutes);
 app.use("/api/categories", categoryRoutes);

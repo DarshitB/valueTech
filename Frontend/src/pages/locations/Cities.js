@@ -6,7 +6,7 @@ import {
   editCity,
   removeCity,
 } from "../../redux/reducers/cityReducer";
-import { Link, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import CustomDataTable from "../../components/CustomDataTable";
 import { DeleteIcon, EditIcon } from "../../components/icons";
 import ConfirmationModal from "../../components/ConfirmationModal";
@@ -24,6 +24,7 @@ function Cities() {
   const { setTitle } = usePageTitle();
 
   const dispatch = useDispatch();
+  const navigate = useNavigate();
 
   /* get logged user permission */
   const allowedPermissions = useSelector(selectPermissions);
@@ -193,9 +194,29 @@ function Cities() {
             ),
 
             rows: cities.map((item, index) => (
-              <tr key={item.id}>
+              <tr
+                key={item.id}
+                onClick={() => {
+                  if (hasPermission(allowedPermissions, "view_areas")) {
+                    navigate(`/states/${stateId}/cities/${item.id}/areas`);
+                  }
+                }}
+                style={{
+                  cursor: hasPermission(allowedPermissions, "view_areas")
+                    ? "pointer"
+                    : "default",
+                }}
+              >
                 <td className="sequential-number">{index + 1}</td>
-                <td>{item.name}</td>
+                <td
+                  className={
+                    hasPermission(allowedPermissions, "view_areas")
+                      ? "get-me-inside"
+                      : ""
+                  }
+                >
+                  {item.name}
+                </td>
                 <td>{item.created_by}</td>
                 <td>{item.updated_by || "-"}</td>
                 <td style={{ textAlign: "center" }}>

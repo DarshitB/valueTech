@@ -13,6 +13,9 @@ const activityLogger = (tableName, getRecordId, specificAction) => {
   return async (req, res, next) => {
     res.on("finish", async () => {
       try {
+        // A handler can set this when the request failed and nothing changed
+        if (res.locals?.skipActivityLog) return;
+
         const method = req.method.toLowerCase();
         const actionMap = {
           post: "create",

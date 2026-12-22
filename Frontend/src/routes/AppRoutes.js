@@ -20,6 +20,7 @@ import Categories from "../pages/categories/Categories";
 import NotFound from "../pages/NotFound";
 import States from "../pages/locations/States";
 import Cities from "../pages/locations/Cities";
+import Areas from "../pages/areas/Areas";
 import BankBranches from "../pages/banks/BankBranchs";
 import SubCategories from "../pages/categories/SubCategories";
 import ChildCategories from "../pages/categories/ChildCategories";
@@ -289,6 +290,14 @@ const AppRoutes = () => {
           element={
             <ProtectedRoute permission="view_cities">
               <Cities />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="states/:stateId/cities/:cityId/areas"
+          element={
+            <ProtectedRoute permission="view_areas">
+              <Areas />
             </ProtectedRoute>
           }
         />
