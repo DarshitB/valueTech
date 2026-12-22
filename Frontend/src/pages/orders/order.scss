@@ -852,6 +852,26 @@
 
   /* Payment Modal Styles */
   .payment-modal-content {
+    .payment-field-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      column-gap: 16px;
+    }
+
+    .radio-group.two-items .radio-label {
+      width: 50%;
+    }
+
+    .radio-group.three-items .radio-label {
+      width: 33.33%;
+    }
+
+    @media (max-width: 700px) {
+      .payment-field-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
     .nav-tabs {
       border-bottom: 1px solid #dee2e6;
       margin-bottom: 20px;

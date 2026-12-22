@@ -57,6 +57,13 @@ router.patch(
   orderController.addingPayment
 );
 router.patch(
+  "/:id/verifier-payment",
+  checkPermission("edit_order_verifier_payment"),
+  beforeUpdateLogger("orders", (req) => req.params.id),
+  activityLogger("orders", (req) => req.params.id),
+  orderController.saveVerifierPayment
+);
+router.patch(
   "/:id/attributes",
   beforeUpdateLogger("orders", (req) => req.params.id), // Store pre-update data
   activityLogger("orders", (req) => req.params.id), // Log update

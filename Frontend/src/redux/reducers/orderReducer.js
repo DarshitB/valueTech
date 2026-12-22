@@ -190,6 +190,18 @@ export const updatePaymentStatus = createAsyncThunk(
   }
 );
 
+export const saveVerifierPayment = createAsyncThunk(
+  "orders/saveVerifierPayment",
+  async ({ id, data }, { rejectWithValue }) => {
+    try {
+      const res = await orderApi.saveVerifierPayment(id, data);
+      return res.data;
+    } catch (err) {
+      return rejectWithValue(err.response?.data?.message || err.message);
+    }
+  }
+);
+
 // Async action: Update order attributes
 export const updateOrderAttributes = createAsyncThunk(
   "orders/updateAttributes",
@@ -535,6 +547,25 @@ const orderSlice = createSlice({
         state.paymentUpdating = false;
         state.paymentError = action.payload;
         toast.error(`Failed to update payment: ${action.payload}`);
+      })
+
+      .addCase(saveVerifierPayment.pending, (state) => {
+        state.paymentUpdating = true;
+        state.paymentError = null;
+      })
+      .addCase(saveVerifierPayment.fulfilled, (state, action) => {
+        state.paymentUpdating = false;
+        const updated = action.payload;
+        if (updated && state.selected && state.selected.id === updated.id) {
+          state.selected = {
+            ...state.selected,
+            verifier_payment: updated.verifier_payment,
+          };
+        }
+      })
+      .addCase(saveVerifierPayment.rejected, (state, action) => {
+        state.paymentUpdating = false;
+        state.paymentError = action.payload;
       })
 
       // Update order attributes

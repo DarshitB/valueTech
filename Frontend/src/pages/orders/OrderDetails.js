@@ -13,7 +13,7 @@ import {
   fetchOrderByOrderNumber,
   fetchComments,
   addComment,
-  updatePaymentStatus,
+  saveVerifierPayment,
   updateOrderToStatus9,
   updateStatusAfterUnderReview,
   updateOrderStatusDirect,
@@ -42,7 +42,6 @@ import "./order.scss";
 import {
   ApprovedIcon,
   ContactIcon,
-  MoneyIcon,
   DocumentsIcon,
   EditIcon,
   SendIcon,
@@ -212,7 +211,6 @@ function OrderDetails() {
 
   // Local state for managing payment modal
   const [showPaymentModal, setShowPaymentModal] = useState(false);
-  const [activeTab, setActiveTab] = useState("payment");
   const [showMailModal, setShowMailModal] = useState(false);
   const [isSendingMail, setIsSendingMail] = useState(false);
   const [mailLastMailLoading, setMailLastMailLoading] = useState(false);
@@ -331,17 +329,14 @@ function OrderDetails() {
     }
   };
 
-  // Form data state for payment details
   const [paymentFormData, setPaymentFormData] = useState({
-    paymentAmount: "",
-    paymentMode: "",
-    paymentStatus: "",
-  });
-
-  // Form data state for billing details
-  const [billingFormData, setBillingFormData] = useState({
-    invoiceName: "",
-    invoiceAmount: "",
+    km: "",
+    rate: "",
+    extra: "",
+    status: "Pending",
+    mode: "",
+    paidDate: "",
+    referenceNo: "",
   });
 
   // Form data state for mail details
@@ -1729,14 +1724,33 @@ function OrderDetails() {
     return <span dangerouslySetInnerHTML={{ __html: sanitizedText }} />;
   };
 
+  const amountInput = (value) => {
+    if (value === null || value === undefined || value === "") return "";
+    return String(value);
+  };
+
+  const paymentTotal = () => {
+    const km = Number(paymentFormData.km);
+    const rate = Number(paymentFormData.rate);
+    const extra = paymentFormData.extra === "" ? 0 : Number(paymentFormData.extra);
+    if (!Number.isFinite(km) || !Number.isFinite(rate) || !Number.isFinite(extra)) {
+      return "";
+    }
+    return (Math.round((km * rate + extra) * 100) / 100).toString();
+  };
+
   const OpenPaymentModal = () => {
-    // Populate form with existing payment data if available
+    const saved = order?.verifier_payment;
     setPaymentFormData({
-      paymentAmount: order?.payment_amount
-        ? order.payment_amount.toString()
-        : "",
-      paymentMode: order?.payment_mode || "",
-      paymentStatus: order?.payment_status || "",
+      km: saved ? amountInput(saved.km) : "",
+      rate: saved
+        ? amountInput(saved.rate)
+        : amountInput(order?.verifier_km_rate),
+      extra: saved ? amountInput(saved.extra) : "",
+      status: saved?.status || "Pending",
+      mode: saved?.mode || "",
+      paidDate: saved?.paid_date || "",
+      referenceNo: saved?.reference_no || "",
     });
     setShowPaymentModal(true);
   };
@@ -1891,146 +1905,76 @@ function OrderDetails() {
     }
   };
 
-  // Handle form input changes with validation
   const handlePaymentFormChange = (e) => {
     const { name, value } = e.target;
-
-    // Validate input based on field type
-    if (name === "paymentAmount") {
-      // Only allow valid decimal numbers
-      if (value && !/^\d*\.?\d*$/.test(value)) {
-        return; // Don't update state with invalid input
-      }
-
-      // Prevent extremely large amounts
+    if (["km", "rate", "extra"].includes(name)) {
+      if (value && !/^\d*\.?\d{0,2}$/.test(value)) return;
       const numValue = parseFloat(value);
-      if (!isNaN(numValue) && numValue > 999999999) {
-        return;
-      }
+      if (!isNaN(numValue) && numValue > 99999999.99) return;
     }
-
-    // Sanitize string inputs
-    const sanitizedValue =
-      typeof value === "string"
-        ? value.substring(0, 255).trim() // Limit length
+    const nextValue =
+      name === "referenceNo" && typeof value === "string"
+        ? value.substring(0, 255)
         : value;
-
     setPaymentFormData((prev) => ({
       ...prev,
-      [name]: sanitizedValue,
+      [name]: nextValue,
     }));
   };
 
-  // Handle form submission with enhanced validation
   const handlePaymentFormSubmit = () => {
-    // Enhanced validation
+    if (!hasPermission(allowedPermissions, "edit_order_verifier_payment")) {
+      return;
+    }
+    if (!order?.field_verifier_id) {
+      toast.error("This order has no field verifier.");
+      return;
+    }
     if (
-      !paymentFormData.paymentAmount?.trim() ||
-      !paymentFormData.paymentMode?.trim() ||
-      !paymentFormData.paymentStatus?.trim()
+      paymentFormData.km === "" ||
+      paymentFormData.rate === "" ||
+      !paymentFormData.mode ||
+      !paymentFormData.status
     ) {
       toast.error("Please fill in all required fields");
       return;
     }
-
-    // Validate payment amount
-    const amount = parseFloat(paymentFormData.paymentAmount);
-    if (isNaN(amount) || amount <= 0 || amount > 999999999) {
-      toast.error("Please enter a valid payment amount");
+    if (paymentFormData.status === "Paid" && !paymentFormData.paidDate) {
+      toast.error("Paid date is required when status is Paid");
       return;
     }
-
-    // Validate payment mode (whitelist approach)
-    const validModes = ["NEFT", "UPI", "RTGS", "CASH", "CHEQUE"];
-    if (!validModes.includes(paymentFormData.paymentMode)) {
-      toast.error("Please select a valid payment mode");
-      return;
-    }
-
-    // Validate payment status (whitelist approach)
-    const validStatuses = ["Pending", "Received", "Failed", "Processing"];
-    if (!validStatuses.includes(paymentFormData.paymentStatus)) {
-      toast.error("Please select a valid payment status");
-      return;
-    }
-
-    // Check if data has changed by comparing with current order data
-    const currentAmount = order?.payment_amount
-      ? order.payment_amount.toString()
-      : "";
-    const currentMode = order?.payment_mode || "";
-    const currentStatus = order?.payment_status || "";
-
-    const hasChanged =
-      paymentFormData.paymentAmount !== currentAmount ||
-      paymentFormData.paymentMode !== currentMode ||
-      paymentFormData.paymentStatus !== currentStatus;
-
-    if (!hasChanged) {
-      toast.info("No changes detected to update");
-      return;
-    }
-
-    // Validate order ID
     if (!id || isNaN(Number(id))) {
       toast.error("Invalid order ID");
       return;
     }
 
-    // Map form data to API payload format with sanitized values
-    const payload = {
-      payment_amount: Number(amount.toFixed(2)), // Ensure 2 decimal places
-      payment_mode: paymentFormData.paymentMode.trim(),
-      payment_status: paymentFormData.paymentStatus.trim(),
-    };
-
-    // Dispatch API call with error handling
-    dispatch(updatePaymentStatus({ id: Number(id), data: payload }))
+    dispatch(
+      saveVerifierPayment({
+        id: Number(id),
+        data: {
+          km: paymentFormData.km,
+          rate: paymentFormData.rate,
+          extra: paymentFormData.extra === "" ? 0 : paymentFormData.extra,
+          status: paymentFormData.status,
+          mode: paymentFormData.mode,
+          paid_date: paymentFormData.paidDate || null,
+          reference_no: paymentFormData.referenceNo.trim(),
+        },
+      })
+    )
       .unwrap()
       .then(() => {
         setShowPaymentModal(false);
-        toast.success("Payment details updated successfully!");
+        toast.success("Verifier payment saved successfully!");
+        dispatch(fetchOrderById(id));
       })
       .catch((error) => {
-        console.error("Payment update failed:", error);
         const errorMessage =
           typeof error === "string"
-            ? error.substring(0, 100)
-            : "Failed to update payment details";
+            ? error.substring(0, 120)
+            : "Failed to save verifier payment";
         toast.error(errorMessage);
       });
-  };
-
-  // Handle billing form input changes
-  const handleBillingFormChange = (e) => {
-    const { name, value } = e.target;
-    setBillingFormData((prev) => ({
-      ...prev,
-      [name]: value,
-    }));
-  };
-
-  // Handle billing form submission
-  const handleBillingFormSubmit = (e) => {
-    e.preventDefault();
-    /* console.log("Billing Form Data:", billingFormData); */
-    // Here you can add API call to save billing data
-    // dispatch(saveBillingData({ orderId: id, billingData: billingFormData }));
-    alert("Billing details saved successfully!");
-    setShowPaymentModal(false);
-    // Reset form data
-    setBillingFormData({
-      invoiceName: "",
-      invoiceAmount: "",
-    });
-  };
-
-  // Handle "Open In Tally" button
-  const handleOpenInTally = (e) => {
-    e.preventDefault();
-    /* console.log("Opening in Tally with data:", billingFormData); */
-    // Here you can add logic to open Tally with the billing data
-    alert("Opening in Tally...");
   };
 
   // Handle mail form input changes
@@ -2946,7 +2890,11 @@ function OrderDetails() {
             ) && (
                 <div className="order-impo-info-card">
                   <p>Payment Status</p>
-                  <h6>{order?.payment_status ? order.payment_status : "-"}</h6>
+                  <h6>
+                    {order?.verifier_payment?.status
+                      ? order.verifier_payment.status
+                      : "-"}
+                  </h6>
                 </div>
               )}
             {hasPermission(
@@ -3434,9 +3382,9 @@ function OrderDetails() {
       </div>
 
       {showPaymentModal && (
-        <FormModel>
+        <FormModel size="xl">
           {{
-            title: " ",
+            title: "Field Verifier Payment",
             body: (
               <div
                 className="payment-modal-content"
@@ -3448,226 +3396,178 @@ function OrderDetails() {
                 }}
                 tabIndex={-1}
               >
-                {/* Bootstrap-style tab navigation */}
-                <ul className="nav nav-tabs" role="tablist">
-                  <li className="nav-item" role="presentation">
-                    <button
-                      className={`nav-link ${activeTab === "payment" ? "active" : ""
-                        }`}
-                      onClick={() => setActiveTab("payment")}
-                      type="button"
-                      role="tab"
-                    >
-                      Payment Details
-                    </button>
-                  </li>
-                  <li className="nav-item" role="presentation">
-                    <button
-                      className={`nav-link ${activeTab === "billing" ? "active" : ""
-                        }`}
-                      onClick={() => setActiveTab("billing")}
-                      type="button"
-                      role="tab"
-                    >
-                      Billing Details
-                    </button>
-                  </li>
-                </ul>
-
-                {/* Tab content */}
-                <div className="tab-content">
-                  {activeTab === "payment" && (
-                    <form
-                      className="body-form-box tab-pane active"
-                      role="tabpanel"
-                      onSubmit={(e) => {
-                        e.preventDefault(); // prevent full page reload
-                        handlePaymentFormSubmit();
-                      }}
-                    >
-                      <div className="body-form-box">
-                        <div className="form-group">
-                          <label>Payment Amount</label>
-                          <div className="have-field-with-icon">
-                            <div className="input-icon">
-                              <MoneyIcon />
-                            </div>
+                <form
+                  className="body-form-box"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handlePaymentFormSubmit();
+                  }}
+                >
+                  {!order?.field_verifier_id && (
+                    <p>This order has no field verifier.</p>
+                  )}
+                  <div className="payment-field-grid">
+                    <div className="form-group">
+                      <label>Field Verifier</label>
+                      <input
+                        type="text"
+                        className="form-field"
+                        value={order?.field_verifier_name || ""}
+                        readOnly
+                        disabled
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>UPI ID</label>
+                      <input
+                        type="text"
+                        className="form-field"
+                        value={order?.verifier_upi_id || ""}
+                        readOnly
+                        disabled
+                        placeholder="No UPI ID on verifier profile"
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="verifierKm">Km travelled</label>
+                      <input
+                        type="text"
+                        className="form-field"
+                        id="verifierKm"
+                        name="km"
+                        value={paymentFormData.km}
+                        onChange={handlePaymentFormChange}
+                        placeholder="Enter km"
+                        autoComplete="off"
+                        disabled={!order?.field_verifier_id}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="verifierRate">Rate per km</label>
+                      <input
+                        type="text"
+                        className="form-field"
+                        id="verifierRate"
+                        name="rate"
+                        value={paymentFormData.rate}
+                        onChange={handlePaymentFormChange}
+                        placeholder="Enter rate"
+                        autoComplete="off"
+                        disabled={!order?.field_verifier_id}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="verifierExtra">Extra (toll / fuel)</label>
+                      <input
+                        type="text"
+                        className="form-field"
+                        id="verifierExtra"
+                        name="extra"
+                        value={paymentFormData.extra}
+                        onChange={handlePaymentFormChange}
+                        placeholder="Enter extra"
+                        autoComplete="off"
+                        disabled={!order?.field_verifier_id}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Total amount</label>
+                      <input
+                        type="text"
+                        className="form-field"
+                        value={paymentTotal()}
+                        readOnly
+                        disabled
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label>Payment Status</label>
+                      <div className="radio-group two-items">
+                        {["Pending", "Paid"].map((status) => (
+                          <label
+                            key={status}
+                            className={`radio-label ${
+                              paymentFormData.status === status ? "selected" : ""
+                            }`}
+                          >
                             <input
-                              type="text"
-                              className="form-field"
-                              id="paymentAmount"
-                              name="paymentAmount"
-                              value={paymentFormData.paymentAmount}
+                              type="radio"
+                              value={status}
+                              name="status"
+                              checked={paymentFormData.status === status}
                               onChange={handlePaymentFormChange}
-                              placeholder="Enter amount"
-                              maxLength="12"
-                              autoComplete="off"
-                              aria-label="Payment Amount"
+                              disabled={!order?.field_verifier_id}
                             />
-                          </div>
-                        </div>
-                        <div className="form-group">
-                          <label htmlFor="paymentMode">Payment Mode</label>
-                          <div className="radio-group">
-                            <label
-                              className={`radio-label ${paymentFormData.paymentMode === "NEFT"
-                                ? "selected"
-                                : ""
-                                }`}
-                            >
-                              <input
-                                type="radio"
-                                value="NEFT"
-                                name="paymentMode"
-                                checked={paymentFormData.paymentMode === "NEFT"}
-                                onChange={handlePaymentFormChange}
-                              />
-                              NEFT
-                            </label>
-                            <label
-                              className={`radio-label ${paymentFormData.paymentMode === "UPI"
-                                ? "selected"
-                                : ""
-                                }`}
-                            >
-                              <input
-                                type="radio"
-                                value="UPI"
-                                name="paymentMode"
-                                checked={paymentFormData.paymentMode === "UPI"}
-                                onChange={handlePaymentFormChange}
-                              />
-                              UPI
-                            </label>
-                          </div>
-                        </div>
-                        <div className="form-group">
-                          <label htmlFor="paymentStatus">Payment Status</label>
-                          <div className="radio-group">
-                            <label
-                              className={`radio-label ${paymentFormData.paymentStatus === "Pending"
-                                ? "selected"
-                                : ""
-                                }`}
-                            >
-                              <input
-                                type="radio"
-                                value="Pending"
-                                name="paymentStatus"
-                                checked={
-                                  paymentFormData.paymentStatus === "Pending"
-                                }
-                                onChange={handlePaymentFormChange}
-                              />
-                              Pending
-                            </label>
-                            <label
-                              className={`radio-label ${paymentFormData.paymentStatus === "Received"
-                                ? "selected"
-                                : ""
-                                }`}
-                            >
-                              <input
-                                type="radio"
-                                value="Received"
-                                name="paymentStatus"
-                                checked={
-                                  paymentFormData.paymentStatus === "Received"
-                                }
-                                onChange={handlePaymentFormChange}
-                              />
-                              Received
-                            </label>
-                          </div>
-                        </div>
-                        <div className="form-buttons">
-                          <button
-                            type="submit"
-                            className="submit-button"
-                            disabled={paymentUpdating}
-                          >
-                            {paymentUpdating ? "Saving..." : "Save"}
-                          </button>
-                        </div>
+                            {status}
+                          </label>
+                        ))}
                       </div>
-                    </form>
-                  )}
-
-                  {activeTab === "billing" && (
-                    <form
-                      className="body-form-box tab-pane active"
-                      role="tabpanel"
-                      onSubmit={handleBillingFormSubmit}
-                    >
-                      <div className="body-form-box">
-                        <div className="form-group">
-                          <label>Invoice Name</label>
-                          <input
-                            type="text"
-                            className="form-field"
-                            name="invoiceName"
-                            value={billingFormData.invoiceName}
-                            onChange={handleBillingFormChange}
-                          />
-                        </div>
-                        <div className="form-group">
-                          <label>Invoice Amount</label>
-                          <div className="have-field-with-icon">
-                            <div className="input-icon">
-                              <MoneyIcon />
-                            </div>
+                    </div>
+                    <div className="form-group">
+                      <label>Payment Mode</label>
+                      <div className="radio-group three-items">
+                        {["UPI", "NEFT", "Cash"].map((mode) => (
+                          <label
+                            key={mode}
+                            className={`radio-label ${
+                              paymentFormData.mode === mode ? "selected" : ""
+                            }`}
+                          >
                             <input
-                              type="text"
-                              className="form-field"
-                              name="invoiceAmount"
-                              value={billingFormData.invoiceAmount}
-                              onChange={handleBillingFormChange}
-                              onKeyDown={(e) => {
-                                // Allow: backspace, delete, tab, escape, enter, decimal point
-                                if (
-                                  [46, 8, 9, 27, 13, 110, 190].indexOf(
-                                    e.keyCode
-                                  ) !== -1 ||
-                                  // Allow: Ctrl+A, Ctrl+C, Ctrl+V, Ctrl+X
-                                  (e.keyCode === 65 && e.ctrlKey === true) ||
-                                  (e.keyCode === 67 && e.ctrlKey === true) ||
-                                  (e.keyCode === 86 && e.ctrlKey === true) ||
-                                  (e.keyCode === 88 && e.ctrlKey === true) ||
-                                  // Allow: home, end, left, right, down, up
-                                  (e.keyCode >= 35 && e.keyCode <= 40)
-                                ) {
-                                  return;
-                                }
-                                // Ensure that it is a number and stop the keypress
-                                if (
-                                  (e.shiftKey ||
-                                    e.keyCode < 48 ||
-                                    e.keyCode > 57) &&
-                                  (e.keyCode < 96 || e.keyCode > 105)
-                                ) {
-                                  e.preventDefault();
-                                }
-                              }}
-                              placeholder="Enter amount"
+                              type="radio"
+                              value={mode}
+                              name="mode"
+                              checked={paymentFormData.mode === mode}
+                              onChange={handlePaymentFormChange}
+                              disabled={!order?.field_verifier_id}
                             />
-                          </div>
-                        </div>
-                        <div className="form-buttons two">
-                          <button type="submit" className="submit-button">
-                            Save
-                          </button>
-                          <button
-                            type="button"
-                            className="submit-button open-tally"
-                            onClick={handleOpenInTally}
-                          >
-                            Open In Tally
-                          </button>
-                        </div>
+                            {mode}
+                          </label>
+                        ))}
                       </div>
-                    </form>
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="verifierPaidDate">Paid date</label>
+                      <input
+                        type="date"
+                        className="form-field"
+                        id="verifierPaidDate"
+                        name="paidDate"
+                        value={paymentFormData.paidDate}
+                        onChange={handlePaymentFormChange}
+                        disabled={!order?.field_verifier_id}
+                      />
+                    </div>
+                    <div className="form-group">
+                      <label htmlFor="verifierReference">Reference no.</label>
+                      <input
+                        type="text"
+                        className="form-field"
+                        id="verifierReference"
+                        name="referenceNo"
+                        value={paymentFormData.referenceNo}
+                        onChange={handlePaymentFormChange}
+                        placeholder="Optional"
+                        autoComplete="off"
+                        disabled={!order?.field_verifier_id}
+                      />
+                    </div>
+                  </div>
+                  {hasPermission(
+                    allowedPermissions,
+                    "edit_order_verifier_payment"
+                  ) && (
+                    <div className="form-buttons">
+                      <button
+                        type="submit"
+                        className="submit-button"
+                        disabled={paymentUpdating || !order?.field_verifier_id}
+                      >
+                        {paymentUpdating ? "Saving..." : "Save"}
+                      </button>
+                    </div>
                   )}
-                </div>
+                </form>
               </div>
             ),
             onClose: () => {

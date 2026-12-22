@@ -1,4 +1,5 @@
 const Order = require("../../models/orders/order");
+const OrderVerifierPayment = require("../../models/orders/orderVerifierPayment");
 const OrderStatusMaster = require("../../models/orders/orderStatusMaster");
 const OrderStatusHistory = require("../../models/orders/orderStatusHistory");
 const Officer = require("../../models/user/officer");
@@ -424,6 +425,64 @@ exports.mobileOrderAction = async (req, res, next) => {
   }
 };
 
+function parsePaymentAmount(value, label, { required, allowZero }) {
+  if (value === undefined || value === null || String(value).trim() === "") {
+    if (!required) return 0;
+    throw new BadRequestError(`${label} is required.`);
+  }
+  const text = String(value).trim();
+  if (!/^\d+(\.\d{1,2})?$/.test(text)) {
+    throw new BadRequestError(`${label} must be a number with up to 2 decimals.`);
+  }
+  const amount = Number(text);
+  if (!Number.isFinite(amount) || amount < 0 || (!allowZero && amount === 0) || amount > 99999999.99) {
+    throw new BadRequestError(`${label} must be 0 or more, with up to 2 decimals.`);
+  }
+  return amount;
+}
+
+function parsePaidDate(value) {
+  if (value === undefined || value === null || String(value).trim() === "") return null;
+  const text = String(value).trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    throw new BadRequestError("Paid date must be a valid date.");
+  }
+  const [year, month, day] = text.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  if (
+    date.getFullYear() !== year ||
+    date.getMonth() !== month - 1 ||
+    date.getDate() !== day
+  ) {
+    throw new BadRequestError("Paid date must be a valid date.");
+  }
+  return text;
+}
+
+async function attachVerifierPayment(order) {
+  let verifier = null;
+  if (order.field_verifier_id) {
+    verifier = await db("field_verifiers")
+      .select("km_rate", "upi_id")
+      .where({ id: order.field_verifier_id })
+      .first();
+  }
+  const payment = await OrderVerifierPayment.findByOrderId(order.id);
+  return {
+    ...order,
+    verifier_km_rate: verifier?.km_rate == null ? null : Number(verifier.km_rate),
+    verifier_upi_id: verifier?.upi_id || null,
+    verifier_payment: payment,
+  };
+}
+
+async function syncPaymentVerifier(orderId, previousVerifierId, nextVerifierId) {
+  const previousId = previousVerifierId || null;
+  const nextId = nextVerifierId || null;
+  if (previousId === nextId) return;
+  await OrderVerifierPayment.syncVerifier(orderId, nextId);
+}
+
 // Get Order by ID (with status history)
 exports.getById = async (req, res, next) => {
   try {
@@ -432,7 +491,7 @@ exports.getById = async (req, res, next) => {
 
     if (!order) throw new NotFoundError("Order not found");
 
-    res.json(order);
+    res.json(await attachVerifierPayment(order));
   } catch (err) {
     next(err);
   }
@@ -1247,12 +1306,102 @@ exports.update = async (req, res, next) => {
 
     // Get enriched updated order data for response
     const enrichedOrder = await Order.findById(orderId, req.user);
+    await syncPaymentVerifier(
+      orderId,
+      existingOrder.field_verifier_id,
+      enrichedOrder?.field_verifier_id
+    );
 
     res.status(200).json(enrichedOrder);
   } catch (err) {
     if (err.code === "23505") {
       return next(new ConflictError("Order number already exists"));
     }
+    next(err);
+  }
+};
+
+// Save field verifier payment for an order (one row per order)
+exports.saveVerifierPayment = async (req, res, next) => {
+  try {
+    const orderId = req.params.id;
+    const existingOrder = await Order.findById(orderId, req.user);
+    if (!existingOrder) throw new NotFoundError("Order not found");
+
+    if (!existingOrder.field_verifier_id) {
+      throw new BadRequestError("This order has no field verifier.");
+    }
+
+    const km = parsePaymentAmount(req.body.km, "Km travelled", {
+      required: true,
+      allowZero: true,
+    });
+    const rate = parsePaymentAmount(req.body.rate, "Rate per km", {
+      required: true,
+      allowZero: true,
+    });
+    const extra = parsePaymentAmount(req.body.extra, "Extra", {
+      required: false,
+      allowZero: true,
+    });
+
+    const status = String(req.body.status || "").trim();
+    if (!["Pending", "Paid"].includes(status)) {
+      throw new BadRequestError("Payment status must be Pending or Paid.");
+    }
+
+    const mode = String(req.body.mode || "").trim();
+    if (!["UPI", "NEFT", "Cash"].includes(mode)) {
+      throw new BadRequestError("Payment mode must be UPI, NEFT, or Cash.");
+    }
+
+    let paidDate = parsePaidDate(req.body.paid_date);
+    if (status === "Paid" && !paidDate) {
+      throw new BadRequestError("Paid date is required when status is Paid.");
+    }
+    if (status === "Pending" && !paidDate) {
+      const existingPayment = await OrderVerifierPayment.findByOrderId(orderId);
+      paidDate = existingPayment?.paid_date || null;
+    }
+
+    let referenceNo = null;
+    if (req.body.reference_no !== undefined && req.body.reference_no !== null) {
+      referenceNo = String(req.body.reference_no).trim();
+      if (referenceNo.length > 255) {
+        throw new BadRequestError("Reference no is too long.");
+      }
+      if (!referenceNo) referenceNo = null;
+    }
+
+    const total = Math.round((km * rate + extra) * 100) / 100;
+    const payment = await OrderVerifierPayment.saveForOrder(
+      orderId,
+      {
+        field_verifier_id: existingOrder.field_verifier_id,
+        km,
+        rate,
+        extra,
+        total,
+        status,
+        mode,
+        paid_date: paidDate,
+        reference_no: referenceNo,
+      },
+      req.user?.id
+    );
+
+    await OrderStatusHistory.createStatusHistory({
+      order_id: orderId,
+      activity_extra: "Verifier Payment Updated",
+      changed_by: req.user?.id,
+      changed_at: new Date(),
+    });
+
+    res.status(200).json({
+      id: existingOrder.id,
+      verifier_payment: payment,
+    });
+  } catch (err) {
     next(err);
   }
 };
@@ -1527,6 +1676,11 @@ exports.updateOrderAttributes = async (req, res, next) => {
 
     // Get the complete updated order with all relationships for response
     const enrichedOrder = await Order.findById(orderId, req.user);
+    await syncPaymentVerifier(
+      orderId,
+      existingOrder.field_verifier_id,
+      enrichedOrder?.field_verifier_id
+    );
 
     // Log the activity with detailed changes
     if (changes.length > 0) {

@@ -38,6 +38,9 @@ export const addComment = (id, payload) =>
 export const updatePaymentStatus = (id, payload) =>
   axios.patch(`${ENDPOINT}/${id}/payment`, payload); // Update payment status of an order
 
+export const saveVerifierPayment = (id, payload) =>
+  axios.patch(`${ENDPOINT}/${id}/verifier-payment`, payload);
+
 export const updateOrderAttributes = (id, payload) =>
   axios.patch(`${ENDPOINT}/${id}/attributes`, payload); // Update attributes of an order
 
