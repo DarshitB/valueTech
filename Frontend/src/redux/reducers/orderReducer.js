@@ -202,6 +202,30 @@ export const saveVerifierPayment = createAsyncThunk(
   }
 );
 
+export const fetchVerifierSuggestions = createAsyncThunk(
+  "orders/fetchVerifierSuggestions",
+  async (id, { rejectWithValue }) => {
+    try {
+      const res = await orderApi.getVerifierSuggestions(id);
+      return res.data;
+    } catch (err) {
+      return rejectWithValue(err.response?.data?.message || err.message);
+    }
+  }
+);
+
+export const saveVerifierSuggestion = createAsyncThunk(
+  "orders/saveVerifierSuggestion",
+  async ({ id, data }, { rejectWithValue }) => {
+    try {
+      const res = await orderApi.saveVerifierSuggestion(id, data);
+      return res.data;
+    } catch (err) {
+      return rejectWithValue(err.response?.data?.message || err.message);
+    }
+  }
+);
+
 // Async action: Update order attributes
 export const updateOrderAttributes = createAsyncThunk(
   "orders/updateAttributes",
@@ -268,6 +292,11 @@ const initialState = {
   zipUploadError: null, // ZIP upload error state
   zipUploadProgress: 0, // ZIP upload progress
   paymentUpdating: false, // Payment update loading
+  verifierSuggestions: [],
+  verifierSuggestionMessage: null,
+  verifierSuggestionsLoading: false,
+  verifierSuggestionSaving: false,
+  verifierSuggestionError: null,
   paymentError: null,     // Payment update error
   attributesUpdating: false, // Attributes update loading
   attributesError: null,     // Attributes update error
@@ -689,6 +718,34 @@ const orderSlice = createSlice({
         state.loading = false;
         state.error = action.payload;
         toast.error(`Failed to update order status: ${action.payload}`);
+      })
+
+      .addCase(fetchVerifierSuggestions.pending, (state) => {
+        state.verifierSuggestionsLoading = true;
+        state.verifierSuggestionError = null;
+      })
+      .addCase(fetchVerifierSuggestions.fulfilled, (state, action) => {
+        state.verifierSuggestionsLoading = false;
+        state.verifierSuggestions = action.payload?.verifiers || [];
+        state.verifierSuggestionMessage = action.payload?.message || null;
+      })
+      .addCase(fetchVerifierSuggestions.rejected, (state, action) => {
+        state.verifierSuggestionsLoading = false;
+        state.verifierSuggestions = [];
+        state.verifierSuggestionMessage = null;
+        state.verifierSuggestionError = action.payload;
+      })
+
+      .addCase(saveVerifierSuggestion.pending, (state) => {
+        state.verifierSuggestionSaving = true;
+        state.verifierSuggestionError = null;
+      })
+      .addCase(saveVerifierSuggestion.fulfilled, (state) => {
+        state.verifierSuggestionSaving = false;
+      })
+      .addCase(saveVerifierSuggestion.rejected, (state, action) => {
+        state.verifierSuggestionSaving = false;
+        state.verifierSuggestionError = action.payload;
       });
   },
 });

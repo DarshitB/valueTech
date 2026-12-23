@@ -1,5 +1,9 @@
 const Order = require("../../models/orders/order");
 const OrderVerifierPayment = require("../../models/orders/orderVerifierPayment");
+const verifierLocations = require("../../models/fieldVerifier/verifierLocations");
+const {
+  rankVerifierSuggestions,
+} = require("../../utils/verifierSuggestionMatch");
 const OrderStatusMaster = require("../../models/orders/orderStatusMaster");
 const OrderStatusHistory = require("../../models/orders/orderStatusHistory");
 const Officer = require("../../models/user/officer");
@@ -481,6 +485,37 @@ async function syncPaymentVerifier(orderId, previousVerifierId, nextVerifierId) 
   const nextId = nextVerifierId || null;
   if (previousId === nextId) return;
   await OrderVerifierPayment.syncVerifier(orderId, nextId);
+}
+
+async function loadSuggestionVerifiers() {
+  const rows = await db("field_verifiers as fv")
+    .join("users as manager", "fv.created_by", "manager.id")
+    .whereNull("fv.deleted_at")
+    .where("fv.is_active", true)
+    .whereNotNull("fv.created_by")
+    .whereNull("manager.deleted_at")
+    .select("fv.id", "fv.name", "fv.created_by");
+
+  const locationsByVerifier = await verifierLocations.getForVerifiers(
+    rows.map((row) => row.id)
+  );
+
+  return rows.map((row) => ({
+    id: row.id,
+    name: row.name,
+    created_by: row.created_by,
+    locations: locationsByVerifier[row.id] || [],
+  }));
+}
+
+async function suggestionsForPlace(place) {
+  const verifiers = await loadSuggestionVerifiers();
+  return rankVerifierSuggestions(place, verifiers);
+}
+
+function displayName(value) {
+  const text = String(value || "").trim();
+  return text || "empty";
 }
 
 // Get Order by ID (with status history)
@@ -1400,6 +1435,155 @@ exports.saveVerifierPayment = async (req, res, next) => {
     res.status(200).json({
       id: existingOrder.id,
       verifier_payment: payment,
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getVerifierSuggestions = async (req, res, next) => {
+  try {
+    const order = await Order.findById(req.params.id, req.user);
+    if (!order) throw new NotFoundError("Order not found");
+    const result = await suggestionsForPlace(order.place_of_inspection);
+    res.json(result);
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.saveVerifierSuggestion = async (req, res, next) => {
+  try {
+    const orderId = req.params.id;
+    const existingOrder = await Order.findById(orderId, req.user);
+    if (!existingOrder) throw new NotFoundError("Order not found");
+
+    const rawVerifierId = req.body?.field_verifier_id;
+    if (
+      rawVerifierId === undefined ||
+      rawVerifierId === null ||
+      String(rawVerifierId).trim() === ""
+    ) {
+      throw new BadRequestError("Field verifier is required.");
+    }
+    const fieldVerifierId = Number(rawVerifierId);
+    if (!Number.isInteger(fieldVerifierId) || fieldVerifierId <= 0) {
+      throw new BadRequestError("Invalid field verifier.");
+    }
+
+    if (Number(existingOrder.current_status_id) === 13) {
+      throw new BadRequestError(
+        "This order is completed. Verifier cannot be changed."
+      );
+    }
+
+    const place = String(existingOrder.place_of_inspection || "").trim();
+    if (!place) {
+      throw new BadRequestError("No place of inspection set to this order.");
+    }
+
+    if (Number(existingOrder.field_verifier_id) === fieldVerifierId) {
+      return res.status(200).json({ saved: true, can_open_order: true });
+    }
+
+    const verifier = await db("field_verifiers")
+      .where({ id: fieldVerifierId })
+      .whereNull("deleted_at")
+      .first();
+    if (!verifier || !verifier.is_active) {
+      throw new BadRequestError("Invalid field verifier.");
+    }
+    if (!verifier.created_by) {
+      throw new BadRequestError("This verifier has no manager.");
+    }
+    const manager = await User.findById(verifier.created_by);
+    if (!manager) {
+      throw new BadRequestError("This verifier has no manager.");
+    }
+
+    const suggestions = await suggestionsForPlace(place);
+    const matched = suggestions.verifiers.some(
+      (item) => Number(item.id) === fieldVerifierId
+    );
+    if (!matched) {
+      throw new BadRequestError("This verifier does not match the place of inspection.");
+    }
+
+    const previousManagerId = existingOrder.manager_id || null;
+    const previousVerifierId = existingOrder.field_verifier_id || null;
+    const nextManagerId = verifier.created_by;
+    const managerNewlySet = !previousManagerId;
+    const verifierNewlySet = !previousVerifierId;
+    const currentStatusId = Number(existingOrder.current_status_id);
+    let newStatusId = currentStatusId;
+    if (currentStatusId < 6) newStatusId = 6;
+
+    await Order.updateOrder(
+      orderId,
+      {
+        field_verifier_id: fieldVerifierId,
+        manager_id: nextManagerId,
+        current_status_id: newStatusId,
+      },
+      req.user?.id
+    );
+    await syncPaymentVerifier(orderId, previousVerifierId, fieldVerifierId);
+
+    if (newStatusId !== currentStatusId) {
+      if (managerNewlySet && verifierNewlySet) {
+        await OrderStatusHistory.createStatusHistory({
+          order_id: orderId,
+          status_id: 4,
+          changed_by: req.user?.id,
+          changed_at: new Date(),
+        });
+        await OrderStatusHistory.createStatusHistory({
+          order_id: orderId,
+          status_id: 6,
+          changed_by: req.user?.id,
+          changed_at: new Date(),
+        });
+      } else {
+        await OrderStatusHistory.createStatusHistory({
+          order_id: orderId,
+          status_id: newStatusId,
+          changed_by: req.user?.id,
+          changed_at: new Date(),
+        });
+      }
+    }
+
+    const changes = [];
+    if (Number(previousManagerId) !== Number(nextManagerId)) {
+      const oldManagerName = previousManagerId
+        ? existingOrder.manager_name || (await getUserName(previousManagerId))
+        : null;
+      changes.push(
+        `MANAGER changed from "${displayName(oldManagerName)}" to "${displayName(manager.name)}"`
+      );
+    }
+    if (Number(previousVerifierId) !== Number(fieldVerifierId)) {
+      changes.push(
+        `FIELD VERIFIER changed from "${displayName(existingOrder.field_verifier_name)}" to "${displayName(verifier.name)}"`
+      );
+    }
+    if (changes.length) {
+      let activityExtra = changes.join("; ");
+      if (activityExtra.length > 255) {
+        activityExtra = activityExtra.substring(0, 252) + "...";
+      }
+      await OrderStatusHistory.createStatusHistory({
+        order_id: orderId,
+        activity_extra: activityExtra,
+        changed_by: req.user?.id,
+        changed_at: new Date(),
+      });
+    }
+
+    const stillOpen = await Order.findById(orderId, req.user);
+    res.status(200).json({
+      saved: true,
+      can_open_order: Boolean(stillOpen),
     });
   } catch (err) {
     next(err);

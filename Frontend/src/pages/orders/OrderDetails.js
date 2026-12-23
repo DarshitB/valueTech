@@ -14,6 +14,8 @@ import {
   fetchComments,
   addComment,
   saveVerifierPayment,
+  fetchVerifierSuggestions,
+  saveVerifierSuggestion,
   updateOrderToStatus9,
   updateStatusAfterUnderReview,
   updateOrderStatusDirect,
@@ -150,6 +152,63 @@ function formatActivityTime(dateString) {
 
 const MAIL_REGARDS_PHONE = "+91 99209 88549";
 
+const SUGGESTION_FILLER_WORDS = new Set([
+  "a",
+  "an",
+  "the",
+  "of",
+  "is",
+  "are",
+  "and",
+  "or",
+  "in",
+  "on",
+  "at",
+  "to",
+  "for",
+  "by",
+  "from",
+  "with",
+]);
+
+function suggestionPlaceWords(place) {
+  const seen = new Set();
+  const words = [];
+  String(place || "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .forEach((word) => {
+      if (SUGGESTION_FILLER_WORDS.has(word) || seen.has(word)) return;
+      seen.add(word);
+      words.push(word);
+    });
+  return new Set(words);
+}
+
+function escapeSuggestionName(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function highlightMatchedLocation(location, place) {
+  const words = suggestionPlaceWords(place);
+  const parts = String(location || "").split(/([^\p{L}\p{N}]+)/u);
+  return parts.map((part, index) => {
+    if (part && words.has(part.toLowerCase())) {
+      return (
+        <mark key={`${part}-${index}`} className="verifier-suggestion-hit">
+          {part}
+        </mark>
+      );
+    }
+    return <span key={`${part}-${index}`}>{part}</span>;
+  });
+}
+
 // Main component for displaying order details
 function OrderDetails() {
   // Extract order ID from route parameters
@@ -181,6 +240,21 @@ function OrderDetails() {
   const order = useSelector((state) => state.orders.selected);
   const comments = useSelector((state) => state.orders.comments);
   const paymentUpdating = useSelector((state) => state.orders.paymentUpdating);
+  const verifierSuggestions = useSelector(
+    (state) => state.orders.verifierSuggestions
+  );
+  const verifierSuggestionMessage = useSelector(
+    (state) => state.orders.verifierSuggestionMessage
+  );
+  const verifierSuggestionsLoading = useSelector(
+    (state) => state.orders.verifierSuggestionsLoading
+  );
+  const verifierSuggestionSaving = useSelector(
+    (state) => state.orders.verifierSuggestionSaving
+  );
+  const verifierSuggestionError = useSelector(
+    (state) => state.orders.verifierSuggestionError
+  );
   // Get media from Redux store (like OrderImages component)
   const media = useSelector((state) => state.orders.media);
   // Get media documents from Redux store
@@ -226,6 +300,7 @@ function OrderDetails() {
   const [showRevisionConfirmation, setShowRevisionConfirmation] =
     useState(false);
   const [showOnHoldConfirmation, setShowOnHoldConfirmation] = useState(false);
+  const [pendingSuggestionVerifier, setPendingSuggestionVerifier] = useState(null);
   const [showEditOrderModal, setShowEditOrderModal] = useState(false);
   const [isCompletingOrder, setIsCompletingOrder] = useState(false);
   const [isPuttingOnHold, setIsPuttingOnHold] = useState(false);
@@ -1251,6 +1326,64 @@ function OrderDetails() {
       )
     );
   }, [allowedPermissions]);
+
+  const canSuggestVerifier = hasPermission(
+    allowedPermissions,
+    "assign_order_field_verifier_suggestion"
+  );
+  const showOfficeColumn = hasAnyOfficePermission || canSuggestVerifier;
+  const suggestionPickDisabled =
+    Number(order?.current_status_id) === 13 || verifierSuggestionSaving;
+
+  useEffect(() => {
+    if (!id || !canSuggestVerifier || !order?.id) return;
+    dispatch(fetchVerifierSuggestions(id));
+  }, [
+    dispatch,
+    id,
+    canSuggestVerifier,
+    order?.id,
+    order?.place_of_inspection,
+    order?.field_verifier_id,
+  ]);
+
+  const handleVerifierSuggestionPick = (verifier) => {
+    if (!canSuggestVerifier || suggestionPickDisabled || !id || !verifier?.id) return;
+    if (Number(order?.field_verifier_id) === Number(verifier.id)) return;
+    setPendingSuggestionVerifier({ id: verifier.id, name: verifier.name });
+  };
+
+  const confirmVerifierSuggestionPick = () => {
+    const verifierId = pendingSuggestionVerifier?.id;
+    setPendingSuggestionVerifier(null);
+    if (!canSuggestVerifier || suggestionPickDisabled || !id || !verifierId) return;
+    if (Number(order?.field_verifier_id) === Number(verifierId)) return;
+    dispatch(
+      saveVerifierSuggestion({
+        id: Number(id),
+        data: { field_verifier_id: verifierId },
+      })
+    )
+      .unwrap()
+      .then((result) => {
+        if (!result?.can_open_order) {
+          navigate("/dashboard");
+          return;
+        }
+        if (Number(order?.field_verifier_id) !== Number(verifierId)) {
+          toast.success("Field verifier updated");
+        }
+        dispatch(fetchOrderById(id));
+        dispatch(fetchVerifierSuggestions(id));
+      })
+      .catch((error) => {
+        const errorMessage =
+          typeof error === "string"
+            ? error.substring(0, 120)
+            : "Failed to update field verifier";
+        toast.error(errorMessage);
+      });
+  };
 
   // Helper function to get filename from media URL - Secure implementation
   const getFilenameFromMediaUrl = (media_url) => {
@@ -2917,7 +3050,7 @@ function OrderDetails() {
             <div className="row h-100">
               {/* General information about the order */}
               <div
-                className={`${hasAnyOfficePermission ? "col-xl-4" : "col-xl-6"
+                className={`${showOfficeColumn ? "col-xl-4" : "col-xl-6"
                   } col-lg-6 col-md-6 col-sm-12 col-xs-12 border-right h-100 mb-lg-4`}
               >
                 <div className="order-details-info-card">
@@ -3004,8 +3137,8 @@ function OrderDetails() {
               </div>
               {/* Client information section */}
               <div
-                className={`${hasAnyOfficePermission ? "col-xl-4" : "col-xl-6"
-                  } col-lg-6 col-md-6 col-sm-12 col-xs-12 ${hasAnyOfficePermission ? "border-right" : ""
+                className={`${showOfficeColumn ? "col-xl-4" : "col-xl-6"
+                  } col-lg-6 col-md-6 col-sm-12 col-xs-12 ${showOfficeColumn ? "border-right" : ""
                   } h-100 mb-lg-4`}
               >
                 <div className="order-details-info-card client">
@@ -3082,9 +3215,10 @@ function OrderDetails() {
                   </div>
                 </div>
               </div>
-              {/* Office information section - Only show if user has any office permission */}
-              {hasAnyOfficePermission && (
+              {/* Office information and verifier suggestion */}
+              {showOfficeColumn && (
                 <div className="col-xl-4 col-lg-6 col-md-6 col-sm-12 col-xs-12">
+                  {hasAnyOfficePermission && (
                   <div className="order-details-info-card office">
                     <h6>Office Information</h6>
                     <div className="order-details-info-sets">
@@ -3171,6 +3305,48 @@ function OrderDetails() {
                         )}
                     </div>
                   </div>
+                  )}
+                  {canSuggestVerifier && (
+                    <div className="order-details-info-card verifier-suggestion">
+                      <h6>Verifier Suggestion</h6>
+                      {verifierSuggestionsLoading ? (
+                        <p className="verifier-suggestion-message">Loading suggestions...</p>
+                      ) : verifierSuggestionError ? (
+                        <p className="verifier-suggestion-message">{verifierSuggestionError}</p>
+                      ) : verifierSuggestionMessage ? (
+                        <p className="verifier-suggestion-message">{verifierSuggestionMessage}</p>
+                      ) : (
+                        <div className="verifier-suggestion-list">
+                          {(verifierSuggestions || []).map((verifier) => {
+                            const isCurrent =
+                              Number(order?.field_verifier_id) === Number(verifier.id);
+                            return (
+                              <button
+                                key={verifier.id}
+                                type="button"
+                                className={`verifier-suggestion-item${isCurrent ? " is-current" : ""}`}
+                                disabled={suggestionPickDisabled}
+                                onClick={() => handleVerifierSuggestionPick(verifier)}
+                              >
+                                <span className="verifier-suggestion-name">
+                                  {verifier.name}
+                                  {isCurrent ? " (current)" : ""}
+                                </span>
+                                {verifier.matched_location ? (
+                                  <span className="verifier-suggestion-location">
+                                    {highlightMatchedLocation(
+                                      verifier.matched_location,
+                                      order?.place_of_inspection
+                                    )}
+                                  </span>
+                                ) : null}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -4153,6 +4329,15 @@ function OrderDetails() {
             onClose: () => setShowRegistrationMatchModal(false),
           }}
         </FormModel>
+      )}
+
+      {pendingSuggestionVerifier && (
+        <ConfirmationModal
+          title="Confirm Verifier"
+          message={`Are you sure you want to set field verifier to ${escapeSuggestionName(pendingSuggestionVerifier.name)}?`}
+          onConfirm={confirmVerifierSuggestionPick}
+          onCancel={() => setPendingSuggestionVerifier(null)}
+        />
       )}
 
       {/* Complete Confirmation Modal */}

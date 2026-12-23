@@ -41,6 +41,12 @@ export const updatePaymentStatus = (id, payload) =>
 export const saveVerifierPayment = (id, payload) =>
   axios.patch(`${ENDPOINT}/${id}/verifier-payment`, payload);
 
+export const getVerifierSuggestions = (id) =>
+  axios.get(`${ENDPOINT}/${id}/verifier-suggestions`);
+
+export const saveVerifierSuggestion = (id, payload) =>
+  axios.patch(`${ENDPOINT}/${id}/verifier-suggestion`, payload);
+
 export const updateOrderAttributes = (id, payload) =>
   axios.patch(`${ENDPOINT}/${id}/attributes`, payload); // Update attributes of an order
 

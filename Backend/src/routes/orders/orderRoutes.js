@@ -35,6 +35,18 @@ router.post(
   activityLogger("orders", (req) => req.params.id, "r2_sync"),
   orderController.startR2Sync
 );
+router.get(
+  "/:id/verifier-suggestions",
+  checkPermission("assign_order_field_verifier_suggestion"),
+  orderController.getVerifierSuggestions
+);
+router.patch(
+  "/:id/verifier-suggestion",
+  checkPermission("assign_order_field_verifier_suggestion"),
+  beforeUpdateLogger("orders", (req) => req.params.id),
+  activityLogger("orders", (req) => req.params.id),
+  orderController.saveVerifierSuggestion
+);
 router.get("/:id", orderController.getById);
 router.post(
   "/",
