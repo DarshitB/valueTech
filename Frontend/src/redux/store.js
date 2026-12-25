@@ -23,6 +23,7 @@ import holidayReducer from "./reducers/holidayReducer";
 import userLeaveReducer from "./reducers/userLeaveReducer";
 import notificationReducer from "./reducers/notificationReducer";
 import spreadsheetReducer from "./reducers/spreadsheetReducer";
+import verifierOverviewReducer from "./reducers/verifierOverviewReducer";
 
 const store = configureStore({
   reducer: {
@@ -50,6 +51,7 @@ const store = configureStore({
     userLeaves: userLeaveReducer,
     notifications: notificationReducer,
     spreadsheets: spreadsheetReducer,
+    verifierOverview: verifierOverviewReducer,
   },
 });
 

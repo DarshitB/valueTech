@@ -10,6 +10,8 @@ import RootLayoutGate from "./RootLayoutGate";
 import Orders from "../pages/orders/Orders";
 import OrderHistory from "../pages/orders/order-history/OrderHistory";
 import FieldVerifier from "../pages/field-verifier/FieldVerifier";
+import VerifierOverview from "../pages/verifier-overview/VerifierOverview";
+import VerifierOverviewDetail from "../pages/verifier-overview/VerifierOverviewDetail";
 import Users from "../pages/users/Users";
 import Attendance from "../pages/users/Attendance";
 import AttendanceDate from "../pages/users/AttendanceDate";
@@ -170,6 +172,22 @@ const AppRoutes = () => {
           element={
             <ProtectedRoute permission="view_field_verifier">
               <FieldVerifier />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="verifier-overview"
+          element={
+            <ProtectedRoute permission="view_verifier_overview">
+              <VerifierOverview />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="verifier-overview/:id"
+          element={
+            <ProtectedRoute permission="view_verifier_overview">
+              <VerifierOverviewDetail />
             </ProtectedRoute>
           }
         />

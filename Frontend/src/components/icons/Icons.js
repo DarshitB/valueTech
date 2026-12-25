@@ -1681,6 +1681,35 @@ export const PinIcon = ({
   );
 };
 
+export const VerifierOverviewIcon = ({
+  color = "currentColor",
+  className = "",
+  ...props
+}) => {
+  return (
+    <svg
+      viewBox="0 0 50 50"
+      width="30"
+      height="30"
+      fill="none"
+      stroke={color}
+      strokeWidth="1.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={`icon ${className}`}
+      xmlns="http://www.w3.org/2000/svg"
+      {...props}
+      style={{ ...(props.style || {}), fill: "none" }}
+    >
+      <rect x="12" y="8" width="26" height="34" rx="2.5" fill="none" />
+      <line x1="18" y1="16" x2="32" y2="16" />
+      <line x1="18" y1="23" x2="32" y2="23" />
+      <line x1="18" y1="30" x2="28" y2="30" />
+      <polyline points="18,36 22,39 30,33" fill="none" />
+    </svg>
+  );
+};
+
 export const ArchiveIcon = ({
   color = "currentColor",
   className = "",

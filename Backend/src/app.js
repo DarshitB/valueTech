@@ -54,6 +54,7 @@ const spreadsheetRoutes = require("./routes/spreadsheets/spreadsheetRoutes");
 
 // Field Verifier routes
 const fieldVerifierPortalOperationsRoutes = require("./routes/fieldVerifier/portalOperationsRoutes");
+const verifierOverviewRoutes = require("./routes/verifierOverview/verifierOverviewRoutes");
 const mobileAuthRoutes = require("./routes/fieldVerifier/authRoutes");
 const mobilApis = require("./routes/fieldVerifier/mobilApi");
 const orderMediaRoutes = require("./routes/fieldVerifier/orderMediaRoutes");
@@ -176,6 +177,7 @@ app.use("/api/orders-reports/custom-report", customReportRoutes);
 app.use("/api/orders-reports", ordersReportsRoutes);
 app.use("/api/orders-reports-collages", reportCollageUploadRoutes);
 app.use("/api/field-verifiers", fieldVerifierPortalOperationsRoutes);
+app.use("/api/verifier-overview", verifierOverviewRoutes);
 app.use("/api/order-media", orderMediaPortalRoutes);
 app.use("/api/collage-generator", collageGeneratorRoutes);
 app.use("/api/order-media-document", orderMediaDocumentRoutes);

@@ -41,6 +41,7 @@ export {
   PaymentIcon,
   DocumentsIcon,
   ReportIcon,
+  VerifierOverviewIcon,
   FolderIcon,
   MoneyIcon,
   MailInputIcon,

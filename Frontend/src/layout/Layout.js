@@ -11,6 +11,7 @@ import {
   CategoryIcon,
   DashboardIcon,
   FieldVerifierIcon,
+  VerifierOverviewIcon,
   LocationIcon,
   NotificationBellIcon,
   OfficerIcon,
@@ -307,6 +308,20 @@ function Layout() {
                   >
                     <FieldVerifierIcon className="feather feather-monitor" />
                     Field Verifier
+                  </Link>
+                </li>
+              )}
+              {hasPermission(allowedPermissions, "view_verifier_overview") && (
+                <li
+                  className={`${
+                    location.pathname.startsWith("/verifier-overview")
+                      ? "active"
+                      : ""
+                  } dropdown`}
+                >
+                  <Link to="verifier-overview">
+                    <VerifierOverviewIcon className="feather feather-monitor" />
+                    Verifier Overview
                   </Link>
                 </li>
               )}

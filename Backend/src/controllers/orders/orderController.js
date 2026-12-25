@@ -518,6 +518,26 @@ function displayName(value) {
   return text || "empty";
 }
 
+async function getVerifierNameById(verifierId) {
+  if (!verifierId) return null;
+  const row = await db("field_verifiers").where({ id: verifierId }).select("name").first();
+  return row?.name || null;
+}
+
+async function writeVerifierChangeHistory(orderId, oldVerifierId, newVerifierId, userId) {
+  const oldId = oldVerifierId ? Number(oldVerifierId) : null;
+  const newId = newVerifierId ? Number(newVerifierId) : null;
+  if (oldId === newId) return;
+  const oldName = await getVerifierNameById(oldId);
+  const newName = await getVerifierNameById(newId);
+  await OrderStatusHistory.createStatusHistory({
+    order_id: orderId,
+    activity_extra: `FIELD VERIFIER changed from "${displayName(oldName)}" to "${displayName(newName)}"`,
+    changed_by: userId,
+    changed_at: new Date(),
+  });
+}
+
 // Get Order by ID (with status history)
 exports.getById = async (req, res, next) => {
   try {
@@ -865,6 +885,12 @@ exports.create = async (req, res, next) => {
           changed_at: new Date(),
         };
         await OrderStatusHistory.createStatusHistory(fieldVerifierStatusHistory);
+        await writeVerifierChangeHistory(
+          order.id,
+          null,
+          field_verifier_id,
+          req.user?.id
+        );
       } else {
         const finalStatusHistory = {
           order_id: order.id,
@@ -1346,6 +1372,12 @@ exports.update = async (req, res, next) => {
       existingOrder.field_verifier_id,
       enrichedOrder?.field_verifier_id
     );
+    await writeVerifierChangeHistory(
+      orderId,
+      existingOrder.field_verifier_id,
+      enrichedOrder?.field_verifier_id,
+      req.user?.id
+    );
 
     res.status(200).json(enrichedOrder);
   } catch (err) {
@@ -1368,11 +1400,11 @@ exports.saveVerifierPayment = async (req, res, next) => {
     }
 
     const km = parsePaymentAmount(req.body.km, "Km travelled", {
-      required: true,
+      required: false,
       allowZero: true,
     });
     const rate = parsePaymentAmount(req.body.rate, "Rate per km", {
-      required: true,
+      required: false,
       allowZero: true,
     });
     const extra = parsePaymentAmount(req.body.extra, "Extra", {
@@ -1380,17 +1412,22 @@ exports.saveVerifierPayment = async (req, res, next) => {
       allowZero: true,
     });
 
-    const status = String(req.body.status || "").trim();
+    const status = String(req.body.status || "Pending").trim() || "Pending";
     if (!["Pending", "Paid"].includes(status)) {
       throw new BadRequestError("Payment status must be Pending or Paid.");
     }
 
-    const mode = String(req.body.mode || "").trim();
-    if (!["UPI", "NEFT", "Cash"].includes(mode)) {
+    const modeText = String(req.body.mode || "").trim();
+    const mode = modeText || null;
+    if (mode && !["UPI", "NEFT", "Cash"].includes(mode)) {
       throw new BadRequestError("Payment mode must be UPI, NEFT, or Cash.");
     }
 
     let paidDate = parsePaidDate(req.body.paid_date);
+    const paidDateBlank = !paidDate;
+    if (status === "Paid" && !mode) {
+      throw new BadRequestError("Payment mode is required when status is Paid.");
+    }
     if (status === "Paid" && !paidDate) {
       throw new BadRequestError("Paid date is required when status is Paid.");
     }
@@ -1406,6 +1443,13 @@ exports.saveVerifierPayment = async (req, res, next) => {
         throw new BadRequestError("Reference no is too long.");
       }
       if (!referenceNo) referenceNo = null;
+    }
+
+    const kmBlank = req.body.km === undefined || req.body.km === null || String(req.body.km).trim() === "";
+    const rateBlank = req.body.rate === undefined || req.body.rate === null || String(req.body.rate).trim() === "";
+    const extraBlank = req.body.extra === undefined || req.body.extra === null || String(req.body.extra).trim() === "";
+    if (kmBlank && rateBlank && extraBlank && !mode && paidDateBlank && !referenceNo) {
+      throw new BadRequestError("Enter at least one payment value.");
     }
 
     const total = Math.round((km * rate + extra) * 100) / 100;
@@ -1864,6 +1908,12 @@ exports.updateOrderAttributes = async (req, res, next) => {
       orderId,
       existingOrder.field_verifier_id,
       enrichedOrder?.field_verifier_id
+    );
+    await writeVerifierChangeHistory(
+      orderId,
+      existingOrder.field_verifier_id,
+      enrichedOrder?.field_verifier_id,
+      userId
     );
 
     // Log the activity with detailed changes

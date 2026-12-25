@@ -2063,13 +2063,19 @@ function OrderDetails() {
       toast.error("This order has no field verifier.");
       return;
     }
-    if (
-      paymentFormData.km === "" ||
-      paymentFormData.rate === "" ||
-      !paymentFormData.mode ||
-      !paymentFormData.status
-    ) {
-      toast.error("Please fill in all required fields");
+    const hasAnyValue =
+      paymentFormData.km !== "" ||
+      paymentFormData.rate !== "" ||
+      paymentFormData.extra !== "" ||
+      Boolean(paymentFormData.mode) ||
+      Boolean(paymentFormData.paidDate) ||
+      Boolean(paymentFormData.referenceNo.trim());
+    if (!hasAnyValue) {
+      toast.error("Enter at least one payment value.");
+      return;
+    }
+    if (paymentFormData.status === "Paid" && !paymentFormData.mode) {
+      toast.error("Payment mode is required when status is Paid");
       return;
     }
     if (paymentFormData.status === "Paid" && !paymentFormData.paidDate) {
@@ -2085,11 +2091,11 @@ function OrderDetails() {
       saveVerifierPayment({
         id: Number(id),
         data: {
-          km: paymentFormData.km,
-          rate: paymentFormData.rate,
+          km: paymentFormData.km === "" ? 0 : paymentFormData.km,
+          rate: paymentFormData.rate === "" ? 0 : paymentFormData.rate,
           extra: paymentFormData.extra === "" ? 0 : paymentFormData.extra,
-          status: paymentFormData.status,
-          mode: paymentFormData.mode,
+          status: paymentFormData.status || "Pending",
+          mode: paymentFormData.mode || null,
           paid_date: paymentFormData.paidDate || null,
           reference_no: paymentFormData.referenceNo.trim(),
         },
