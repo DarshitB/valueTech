@@ -45,6 +45,22 @@ const area = {
       .where("is_active", true)
       .first(),
 
+  // Active areas of the given cities, used by the verifier suggestion.
+  findActiveByCityIds: (cityIds) =>
+    db("areas")
+      .join("cities", "areas.city_id", "cities.id")
+      .whereIn("areas.city_id", cityIds)
+      .whereNull("areas.deleted_at")
+      .where("areas.is_active", true)
+      .whereNull("cities.deleted_at")
+      .where("cities.is_active", true)
+      .select(
+        "areas.id as area_id",
+        "areas.name as area_name",
+        "areas.city_id",
+        "cities.name as city_name"
+      ),
+
   countActiveByCity: async (city_id) => {
     const row = await db("areas")
       .where({ city_id })

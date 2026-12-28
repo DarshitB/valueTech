@@ -7,11 +7,20 @@ const PAGE_SIZE = 30;
 
 const optionKey = (item) => `${item.city_id}:${item.area_id || ""}`;
 
+const displayLabel = (item) => {
+  const label = item.state_name
+    ? `${item.state_name}, ${item.label}`
+    : item.label;
+  return item.inactive ? `${label} (inactive)` : label;
+};
+
 const toOption = (item) => ({
   value: optionKey(item),
-  label: item.inactive ? `${item.label} (inactive)` : item.label,
+  label: displayLabel(item),
+  name: item.label, // without state, given back to the form
   city_id: item.city_id,
   area_id: item.area_id || null,
+  state_name: item.state_name || null,
   inactive: !!item.inactive,
 });
 
@@ -113,7 +122,8 @@ const LocationMultiSelect = ({ value, onChange, placeholder }) => {
       kept.map((item) => ({
         city_id: item.city_id,
         area_id: item.area_id,
-        label: item.label.replace(/ \(inactive\)$/, ""),
+        state_name: item.state_name,
+        label: item.name,
         inactive: item.inactive,
       }))
     );

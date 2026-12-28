@@ -1,6 +1,7 @@
 const Order = require("../../models/orders/order");
 const OrderVerifierPayment = require("../../models/orders/orderVerifierPayment");
 const verifierLocations = require("../../models/fieldVerifier/verifierLocations");
+const Area = require("../../models/area/area");
 const verifierQrCodes = require("../../models/fieldVerifier/verifierQrCodes");
 const {
   rankVerifierSuggestions,
@@ -511,7 +512,18 @@ async function loadSuggestionVerifiers() {
 
 async function suggestionsForPlace(place) {
   const verifiers = await loadSuggestionVerifiers();
-  return rankVerifierSuggestions(place, verifiers);
+  const wholeCityIds = new Set();
+  for (const verifier of verifiers) {
+    for (const location of verifier.locations) {
+      if (!location.area_id && !location.inactive) {
+        wholeCityIds.add(location.city_id);
+      }
+    }
+  }
+  const areas = wholeCityIds.size
+    ? await Area.findActiveByCityIds([...wholeCityIds])
+    : [];
+  return rankVerifierSuggestions(place, verifiers, areas);
 }
 
 function displayName(value) {

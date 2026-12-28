@@ -7,19 +7,21 @@ const conn = (trx) => trx || db;
 const keyOf = (cityId, areaId) => `${cityId}:${areaId || ""}`;
 
 const verifierLocations = {
-  // { [verifierId]: [{ city_id, area_id, city_name, area_name, label, inactive }] }
+  // { [verifierId]: [{ city_id, area_id, state_name, city_name, area_name, label, inactive }] }
   getForVerifiers: async (verifierIds, trx) => {
     const map = {};
     if (!verifierIds.length) return map;
 
     const rows = await conn(trx)("field_verifier_locations as l")
       .join("cities", "l.city_id", "cities.id")
+      .leftJoin("states", "cities.state_id", "states.id")
       .leftJoin("areas", "l.area_id", "areas.id")
       .whereIn("l.field_verifier_id", verifierIds)
       .select(
         "l.field_verifier_id",
         "l.city_id",
         "l.area_id",
+        "states.name as state_name",
         "cities.name as city_name",
         "cities.is_active as city_active",
         "cities.deleted_at as city_deleted_at",
@@ -39,6 +41,7 @@ const verifierLocations = {
       (map[r.field_verifier_id] ||= []).push({
         city_id: r.city_id,
         area_id: r.area_id,
+        state_name: r.state_name,
         city_name: r.city_name,
         area_name: r.area_name,
         label: r.area_id ? `${r.city_name}, ${r.area_name}` : r.city_name,
@@ -200,7 +203,8 @@ const verifierLocations = {
     }
   },
 
-  // Paged, searchable list for the picker: whole cities and areas, grouped by city A to Z.
+  // Paged, searchable list for the picker: whole cities and areas, grouped by state, then city, A to Z.
+  // The state is only shown. Search matches city and area names.
   searchOptions: async ({ search, page, limit }) => {
     const offset = (page - 1) * limit;
     const term = String(search || "").trim();
@@ -208,19 +212,22 @@ const verifierLocations = {
     const hasSearch = term.length > 0;
 
     const cities = db("cities")
-      .whereNull("deleted_at")
-      .where("is_active", true)
-      .modify((q) => hasSearch && q.where("name", "ilike", like))
+      .leftJoin("states", "cities.state_id", "states.id")
+      .whereNull("cities.deleted_at")
+      .where("cities.is_active", true)
+      .modify((q) => hasSearch && q.where("cities.name", "ilike", like))
       .select(
-        "id as city_id",
+        "cities.id as city_id",
         db.raw("NULL::integer as area_id"),
-        "name as city_name",
+        "states.name as state_name",
+        "cities.name as city_name",
         db.raw("NULL::text as area_name"),
         db.raw("0 as kind")
       );
 
     const areas = db("areas")
       .join("cities", "areas.city_id", "cities.id")
+      .leftJoin("states", "cities.state_id", "states.id")
       .whereNull("areas.deleted_at")
       .where("areas.is_active", true)
       .whereNull("cities.deleted_at")
@@ -239,6 +246,7 @@ const verifierLocations = {
       .select(
         "cities.id as city_id",
         "areas.id as area_id",
+        "states.name as state_name",
         "cities.name as city_name",
         "areas.name as area_name",
         db.raw("1 as kind")
@@ -248,7 +256,7 @@ const verifierLocations = {
       .select("*")
       .from(cities.unionAll([areas]).as("opts"))
       .orderByRaw(
-        "LOWER(city_name) asc, city_id asc, kind asc, LOWER(area_name) asc nulls first"
+        "LOWER(state_name) asc nulls last, LOWER(city_name) asc, city_id asc, kind asc, LOWER(area_name) asc nulls first, area_id asc"
       )
       .limit(limit + 1)
       .offset(offset);
@@ -258,6 +266,7 @@ const verifierLocations = {
       items: rows.slice(0, limit).map((r) => ({
         city_id: r.city_id,
         area_id: r.area_id,
+        state_name: r.state_name,
         label: r.area_id ? `${r.city_name}, ${r.area_name}` : r.city_name,
       })),
       has_more: hasMore,

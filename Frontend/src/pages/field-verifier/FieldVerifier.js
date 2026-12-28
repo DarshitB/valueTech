@@ -315,6 +315,7 @@ function FieldVerifiers() {
       locations: (verifier.locations || []).map((loc) => ({
         city_id: loc.city_id,
         area_id: loc.area_id || null,
+        state_name: loc.state_name,
         label: loc.label,
         inactive: !!loc.inactive,
       })),
