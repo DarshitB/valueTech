@@ -41,6 +41,13 @@ export const updatePaymentStatus = (id, payload) =>
 export const saveVerifierPayment = (id, payload) =>
   axios.patch(`${ENDPOINT}/${id}/verifier-payment`, payload);
 
+export const getOrderVerifierQrCodes = (id) =>
+  axios.get(`${ENDPOINT}/${id}/verifier-qr-codes`); // QR codes of the order's verifier
+export const getOrderVerifierQrFile = (id, qrId) =>
+  axios.get(`${ENDPOINT}/${id}/verifier-qr-codes/${qrId}/file`, {
+    responseType: "blob",
+  });
+
 export const getVerifierSuggestions = (id) =>
   axios.get(`${ENDPOINT}/${id}/verifier-suggestions`);
 

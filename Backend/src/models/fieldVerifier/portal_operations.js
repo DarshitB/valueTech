@@ -92,6 +92,22 @@ const portal_operations = {
     return await query.first();
   },
 
+  // Bank details for the edit form. The list does not carry them.
+  findBankDetails: (id) =>
+    db("field_verifiers")
+      .select(
+        "id",
+        "bank_name",
+        "verifier_name_in_bank",
+        "bank_address",
+        "bank_account_type",
+        "bank_account_number",
+        "bank_IFSC_code"
+      )
+      .where({ id })
+      .whereNull("deleted_at")
+      .first(),
+
   // Check for duplicate username (if any)
   findByUsername: (username) =>
     db("field_verifiers")

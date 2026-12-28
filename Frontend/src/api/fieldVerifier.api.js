@@ -7,6 +7,10 @@ export const getFieldVerifiers = () => axios.get(ENDPOINT); // Fetch all field V
 export const getLocationOptions = (params) =>
   axios.get(`${ENDPOINT}/location-options`, { params }); // Paged city + area picker
 export const getFieldVerifierById = (id) => axios.get(`${ENDPOINT}/${id}`); // Get field Verifier by ID
+export const getFieldVerifierEditDetails = (id) =>
+  axios.get(`${ENDPOINT}/${id}/edit-details`); // Saved bank details and QR code ids for the edit form
+export const getFieldVerifierQrFile = (id, qrId) =>
+  axios.get(`${ENDPOINT}/${id}/qr-codes/${qrId}/file`, { responseType: "blob" });
 export const getFieldVerifierByMobile = (mobile) =>
   axios.post(`${ENDPOINT}/check-mobile`, { mobile }); // check mobile number exist or not
 export const getFieldVerifierByUsername = (username) =>

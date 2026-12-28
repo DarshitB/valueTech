@@ -126,6 +126,20 @@ app.use((req, res, next) => {
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
+// Verifier payment QR images open only through the API, which checks permission.
+app.use("/uploads", (req, res, next) => {
+  let filePath;
+  try {
+    filePath = path.posix.normalize(decodeURIComponent(req.path));
+  } catch {
+    return next();
+  }
+  if (/^\/verifier-qr(\/|$)/i.test(filePath)) {
+    return res.status(404).json({ message: "File not found" });
+  }
+  next();
+});
+
 // Serve static files from uploads folder
 app.use(
   "/uploads",

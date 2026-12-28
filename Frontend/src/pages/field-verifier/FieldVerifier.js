@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from "react";
+import React, { useEffect, useState, useMemo, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import {
   fetchFieldVerifiers,
@@ -9,6 +9,10 @@ import {
   checkFieldVerifierByUsername,
   toggleFieldVerifierStatus,
 } from "../../redux/reducers/fieldVerifierReducer";
+import {
+  getFieldVerifierEditDetails,
+  getFieldVerifierQrFile,
+} from "../../api/fieldVerifier.api";
 import { fetchOrders } from "../../redux/reducers/orderReducer";
 import { fetchUsers } from "../../redux/reducers/userReducer";
 import CustomDataTable from "../../components/CustomDataTable";
@@ -25,6 +29,20 @@ import { hasPermission } from "../../utils/permissionUtils";
 import { toast } from "react-toastify";
 import SingleSearchSelect from "../../components/SingleSearchSelect"; // Make sure this path is correct
 import LocationMultiSelect from "../../components/LocationMultiSelect";
+import { QrImageGrid } from "../../components/VerifierQrCodes";
+
+const BANK_FIELDS = [
+  "bank_name",
+  "verifier_name_in_bank",
+  "bank_address",
+  "bank_account_type",
+  "bank_account_number",
+  "bank_IFSC_code",
+];
+
+const QR_TYPES = ["image/jpeg", "image/png", "image/webp"];
+const MAX_QR_CODES = 10;
+const MAX_QR_BYTES = 5 * 1024 * 1024;
 
 function FieldVerifiers() {
   const dispatch = useDispatch();
@@ -75,6 +93,84 @@ function FieldVerifiers() {
 
   const [confirmDeleteId, setConfirmDeleteId] = useState(null);
   const [confirmDeleteName, setConfirmDeleteName] = useState("");
+
+  // The list has no bank details, so Edit loads them before it can be saved
+  const [bankLoading, setBankLoading] = useState(false);
+  const bankRequestRef = useRef(0);
+
+  // QR codes: saved ones have id, new ones have file. Nothing is saved until submit.
+  const [qrImages, setQrImages] = useState([]);
+  const [removedQrIds, setRemovedQrIds] = useState([]);
+  const [saving, setSaving] = useState(false);
+  const qrUrlsRef = useRef(new Set());
+  const qrKeyRef = useRef(0);
+  const qrInputRef = useRef(null);
+
+  const makeQrUrl = (blob) => {
+    const url = URL.createObjectURL(blob);
+    qrUrlsRef.current.add(url);
+    return url;
+  };
+
+  const resetQrCodes = () => {
+    qrUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+    qrUrlsRef.current.clear();
+    setQrImages([]);
+    setRemovedQrIds([]);
+  };
+
+  useEffect(() => {
+    const urls = qrUrlsRef.current;
+    return () => urls.forEach((url) => URL.revokeObjectURL(url));
+  }, []);
+
+  const handleQrSelect = (e) => {
+    const files = Array.from(e.target.files || []);
+    e.target.value = ""; // lets the same file be picked again
+    if (!files.length) return;
+
+    const wrongType = files.find((file) => !QR_TYPES.includes(file.type));
+    if (wrongType)
+      return toast.error(`${wrongType.name} is not a JPG, PNG, or WEBP image.`);
+    const tooBig = files.find((file) => file.size > MAX_QR_BYTES);
+    if (tooBig) return toast.error(`${tooBig.name} is larger than 5 MB.`);
+    if (qrImages.length + files.length > MAX_QR_CODES)
+      return toast.error(
+        `A verifier can have at most ${MAX_QR_CODES} QR codes. You can add ${
+          MAX_QR_CODES - qrImages.length
+        } more.`
+      );
+
+    const added = files.map((file) => ({
+      key: `new-${++qrKeyRef.current}`,
+      file,
+      url: makeQrUrl(file),
+    }));
+    setQrImages((prev) => [...prev, ...added]);
+  };
+
+  const handleQrRemove = (image) => {
+    setQrImages((prev) => prev.filter((item) => item.key !== image.key));
+    if (image.id) setRemovedQrIds((prev) => [...prev, image.id]);
+  };
+
+  const loadQrImages = (verifierId, qrCodes, requestId) => {
+    setQrImages(qrCodes.map(({ id }) => ({ key: `saved-${id}`, id, url: null })));
+    qrCodes.forEach(async ({ id }) => {
+      let values;
+      try {
+        const { data } = await getFieldVerifierQrFile(verifierId, id);
+        if (requestId !== bankRequestRef.current) return;
+        values = { url: makeQrUrl(data) };
+      } catch {
+        if (requestId !== bankRequestRef.current) return;
+        values = { failed: true };
+      }
+      setQrImages((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, ...values } : item))
+      );
+    });
+  };
 
   const [mobileError, setMobileError] = useState(null);
   const [usernameError, setUsernameError] = useState(null);
@@ -142,7 +238,37 @@ function FieldVerifiers() {
     );
   }, [fieldVerifiers, selectedManagerFilter, usersById]);
 
+  const loadBankDetails = async (id) => {
+    const requestId = ++bankRequestRef.current;
+    setBankLoading(true);
+    try {
+      const { data } = await getFieldVerifierEditDetails(id);
+      if (requestId !== bankRequestRef.current) return; // modal closed or another verifier opened
+      setFormData((prev) => {
+        const next = { ...prev };
+        BANK_FIELDS.forEach((field) => {
+          next[field] = data[field] || "";
+        });
+        return next;
+      });
+      loadQrImages(id, data.qr_codes || [], requestId);
+      setBankLoading(false);
+    } catch (err) {
+      if (requestId !== bankRequestRef.current) return;
+      setBankLoading(false);
+      setShowFormModal(false);
+      toast.error(
+        `Could not load bank details, so edit was closed. ${
+          err.response?.data?.message || "Please try again."
+        }`
+      );
+    }
+  };
+
   const openAddModal = () => {
+    bankRequestRef.current += 1;
+    setBankLoading(false);
+    resetQrCodes();
     setIsEdit(false);
     setFormData({
       name: "",
@@ -167,6 +293,7 @@ function FieldVerifiers() {
   };
 
   const openEditModal = (verifier) => {
+    resetQrCodes();
     setIsEdit(true);
     setEditId(verifier.id);
 
@@ -197,18 +324,21 @@ function FieldVerifiers() {
           : String(verifier.km_rate),
       upi_id: verifier.upi_id || "",
 
-      bank_name: verifier.bank_name || "",
-      verifier_name_in_bank: verifier.verifier_name_in_bank || "",
-      bank_address: verifier.bank_address || "",
-      bank_account_type: verifier.bank_account_type || "",
-      bank_account_number: verifier.bank_account_number || "",
-      bank_IFSC_code: verifier.bank_IFSC_code || "",
+      // Filled by loadBankDetails
+      bank_name: "",
+      verifier_name_in_bank: "",
+      bank_address: "",
+      bank_account_type: "",
+      bank_account_number: "",
+      bank_IFSC_code: "",
       created_by: createdByUserId,
     });
     setShowFormModal(true);
+    loadBankDetails(verifier.id);
   };
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
+    if (bankLoading || saving) return;
     const mobileRegex = /^[0-9]{10}$/;
     const canViewMobile = hasPermission(allowedPermissions, "view_field_verifier_mobile");
 
@@ -282,13 +412,32 @@ function FieldVerifiers() {
       payload.created_by = formData.created_by ? formData.created_by : null;
     }
 
-    if (isEdit) {
-      dispatch(editFieldVerifier({ id: editId, data: payload }));
-    } else {
-      dispatch(addFieldVerifier(payload));
+    if (removedQrIds.length) payload.removed_qr_ids = removedQrIds;
+
+    // Files need multipart. Without new files the request stays plain JSON.
+    const newQrFiles = qrImages.filter((image) => image.file);
+    let data = payload;
+    if (newQrFiles.length) {
+      data = new FormData();
+      data.append("data", JSON.stringify(payload));
+      newQrFiles.forEach((image) => data.append("qr_files", image.file));
     }
 
-    setShowFormModal(false);
+    setSaving(true);
+    try {
+      await dispatch(
+        isEdit
+          ? editFieldVerifier({ id: editId, data })
+          : addFieldVerifier(data)
+      ).unwrap();
+      bankRequestRef.current += 1;
+      resetQrCodes();
+      setShowFormModal(false);
+    } catch {
+      // The reducer shows the error. Keep the modal open so nothing is lost.
+    } finally {
+      setSaving(false);
+    }
   };
 
   const handleMobileBlur = async () => {
@@ -639,11 +788,43 @@ function FieldVerifiers() {
                     <input
                       className="form-field"
                       value={formData.bank_name}
+                      disabled={bankLoading}
+                      placeholder={bankLoading ? "Loading..." : ""}
                       onChange={(e) =>
                         setFormData({ ...formData, bank_name: e.target.value })
                       }
                     />
                   </div>
+                </div>
+                <div className="form-group">
+                  <label>QR Codes</label>
+                  <input
+                    id="verifierQrCodes"
+                    ref={qrInputRef}
+                    type="file"
+                    hidden
+                    accept={QR_TYPES.join(",")}
+                    multiple
+                    onChange={handleQrSelect}
+                  />
+                  <div className="verifier-qr-add-row">
+                    <button
+                      type="button"
+                      className="verifier-qr-add"
+                      onClick={() => qrInputRef.current?.click()}
+                      disabled={bankLoading || saving}
+                    >
+                      + Add QR images
+                    </button>
+                    <span className="verifier-qr-note">
+                      JPG, PNG, or WEBP. Max 5 MB each, up to {MAX_QR_CODES}.
+                    </span>
+                  </div>
+                  <QrImageGrid
+                    images={qrImages}
+                    onRemove={handleQrRemove}
+                    disabled={saving}
+                  />
                 </div>
                 <div className="form-group-row">
                   <div className="form-group">
@@ -651,6 +832,8 @@ function FieldVerifiers() {
                     <input
                       className="form-field"
                       value={formData.verifier_name_in_bank}
+                      disabled={bankLoading}
+                      placeholder={bankLoading ? "Loading..." : ""}
                       onChange={(e) =>
                         setFormData({
                           ...formData,
@@ -665,6 +848,8 @@ function FieldVerifiers() {
                     <input
                       className="form-field"
                       value={formData.bank_address}
+                      disabled={bankLoading}
+                      placeholder={bankLoading ? "Loading..." : ""}
                       onChange={(e) =>
                         setFormData({
                           ...formData,
@@ -681,6 +866,8 @@ function FieldVerifiers() {
                     <input
                       className="form-field"
                       value={formData.bank_account_type}
+                      disabled={bankLoading}
+                      placeholder={bankLoading ? "Loading..." : ""}
                       onChange={(e) =>
                         setFormData({
                           ...formData,
@@ -695,6 +882,8 @@ function FieldVerifiers() {
                     <input
                       className="form-field"
                       value={formData.bank_account_number}
+                      disabled={bankLoading}
+                      placeholder={bankLoading ? "Loading..." : ""}
                       onChange={(e) => {
                         const val = e.target.value;
                         if (/^\d*$/.test(val)) {
@@ -714,6 +903,8 @@ function FieldVerifiers() {
                   <input
                     className="form-field"
                     value={formData.bank_IFSC_code}
+                    disabled={bankLoading}
+                    placeholder={bankLoading ? "Loading..." : ""}
                     onChange={(e) =>
                       setFormData({
                         ...formData,
@@ -762,13 +953,21 @@ function FieldVerifiers() {
                 </div>
 
                 <div className="form-buttons">
-                  <button className="submit-button" type="submit">
-                    {isEdit ? "Update" : "Add"}
+                  <button
+                    className="submit-button"
+                    type="submit"
+                    disabled={bankLoading || saving}
+                  >
+                    {saving ? "Saving..." : isEdit ? "Update" : "Add"}
                   </button>
                 </div>
               </form>
             ),
             onClose: () => {
+              if (saving) return;
+              bankRequestRef.current += 1;
+              resetQrCodes();
+              setBankLoading(false);
               setShowFormModal(false);
               setIsEdit(false);
               setEditId(null);

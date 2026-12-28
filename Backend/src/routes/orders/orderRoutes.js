@@ -47,6 +47,16 @@ router.patch(
   activityLogger("orders", (req) => req.params.id),
   orderController.saveVerifierSuggestion
 );
+router.get(
+  "/:id/verifier-qr-codes",
+  checkPermission("view_order_payment_button"),
+  orderController.getVerifierQrCodes
+);
+router.get(
+  "/:id/verifier-qr-codes/:qrId/file",
+  checkPermission("view_order_payment_button"),
+  orderController.getVerifierQrCodeFile
+);
 router.get("/:id", orderController.getById);
 router.post(
   "/",

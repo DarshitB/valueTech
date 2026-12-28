@@ -1,5 +1,6 @@
 const FieldVerifier = require("../../models/fieldVerifier/portal_operations");
 const verifierLocations = require("../../models/fieldVerifier/verifierLocations");
+const verifierQrCodes = require("../../models/fieldVerifier/verifierQrCodes");
 const User = require("../../models/user/user");
 const City = require("../../models/location/city");
 const db = require("../../../db");
@@ -120,6 +121,34 @@ exports.getById = async (req, res, next) => {
   }
 };
 
+// Saved values the edit form needs but the list does not send
+exports.getEditDetails = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const verifier = await FieldVerifier.findById(id, req.user); // manager sees own only
+    if (!verifier) throw new NotFoundError("Field Verifier not found");
+    res.json({
+      ...(await FieldVerifier.findBankDetails(id)),
+      qr_codes: await verifierQrCodes.listIds(id),
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getQrCodeFile = async (req, res, next) => {
+  try {
+    const { id, qrId } = req.params;
+    const verifier = await FieldVerifier.findById(id, req.user); // manager sees own only
+    if (!verifier) throw new NotFoundError("Field Verifier not found");
+    if (!(await verifierQrCodes.sendFile(res, verifier.id, qrId))) {
+      throw new NotFoundError("QR code not found");
+    }
+  } catch (err) {
+    next(err);
+  }
+};
+
 // Check if mobile already exists
 exports.findByMobile = async (req, res) => {
   try {
@@ -166,6 +195,8 @@ exports.checkUsernameExistence = async (req, res) => {
 
 // Create a new field verifier
 exports.create = async (req, res, next) => {
+  const writtenQrFiles = [];
+  let newVerifierId = null;
   try {
     const {
       name,
@@ -204,6 +235,7 @@ exports.create = async (req, res, next) => {
       throw new ConflictError("Mobile number already exists.");
     }
 
+    const qrImages = await verifierQrCodes.checkFiles(req.files);
     const hash = await bcrypt.hash(password, 10);
 
     const verifierId = await db.transaction(async (trx) => {
@@ -240,8 +272,20 @@ exports.create = async (req, res, next) => {
         trx
       );
       await FieldVerifier.update(verifier.id, { city_id: cityId }, trx);
+      newVerifierId = verifier.id;
+      await verifierQrCodes.applyChanges(
+        {
+          verifierId: verifier.id,
+          images: qrImages,
+          removedIds: [],
+          userId: req.user?.id,
+          written: writtenQrFiles,
+        },
+        trx
+      );
       return verifier.id;
     });
+    writtenQrFiles.length = 0; // saved, keep the files
 
     res.locals.newRecordId = verifierId;
 
@@ -257,6 +301,7 @@ exports.create = async (req, res, next) => {
 
     res.status(201).json(enriched);
   } catch (err) {
+    await verifierQrCodes.deleteFiles(newVerifierId, writtenQrFiles);
     if (err.code === "23505") {
       return next(new ConflictError("Username or mobile already exists."));
     }
@@ -266,6 +311,7 @@ exports.create = async (req, res, next) => {
 
 // Update field verifier
 exports.update = async (req, res, next) => {
+  const writtenQrFiles = [];
   try {
     const { id } = req.params;
     const {
@@ -330,11 +376,14 @@ exports.update = async (req, res, next) => {
       updatedData.created_by = created_by;
     }
 
+    const qrImages = await verifierQrCodes.checkFiles(req.files);
+    const removedQrIds = verifierQrCodes.parseRemovedIds(req.body.removed_qr_ids);
+
     if (password) {
       updatedData.password = await bcrypt.hash(password, 10);
     }
 
-    await db.transaction(async (trx) => {
+    const removedQrFiles = await db.transaction(async (trx) => {
       const rows = await resolveLocations(
         req.body,
         { isUpdate: true, existingLocations },
@@ -351,7 +400,19 @@ exports.update = async (req, res, next) => {
         trx
       );
       await FieldVerifier.update(id, { city_id: cityId }, trx);
+      return verifierQrCodes.applyChanges(
+        {
+          verifierId: existing.id,
+          images: qrImages,
+          removedIds: removedQrIds,
+          userId: req.user?.id,
+          written: writtenQrFiles,
+        },
+        trx
+      );
     });
+    writtenQrFiles.length = 0; // saved, keep the files
+    await verifierQrCodes.deleteFiles(existing.id, removedQrFiles);
 
     const [updated] = await db("field_verifiers").where({ id }).select("*");
 
@@ -370,6 +431,7 @@ exports.update = async (req, res, next) => {
 
     res.json(enriched);
   } catch (err) {
+    await verifierQrCodes.deleteFiles(req.params.id, writtenQrFiles);
     if (err.code === "23505") {
       return next(new ConflictError("Username or mobile already exists."));
     }

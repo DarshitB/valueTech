@@ -1,6 +1,7 @@
 const Order = require("../../models/orders/order");
 const OrderVerifierPayment = require("../../models/orders/orderVerifierPayment");
 const verifierLocations = require("../../models/fieldVerifier/verifierLocations");
+const verifierQrCodes = require("../../models/fieldVerifier/verifierQrCodes");
 const {
   rankVerifierSuggestions,
 } = require("../../utils/verifierSuggestionMatch");
@@ -547,6 +548,36 @@ exports.getById = async (req, res, next) => {
     if (!order) throw new NotFoundError("Order not found");
 
     res.json(await attachVerifierPayment(order));
+  } catch (err) {
+    next(err);
+  }
+};
+
+// Payment QR codes of the order's current verifier
+exports.getVerifierQrCodes = async (req, res, next) => {
+  try {
+    const order = await Order.findById(req.params.id, req.user);
+    if (!order) throw new NotFoundError("Order not found");
+    res.json(
+      order.field_verifier_id
+        ? await verifierQrCodes.listIds(order.field_verifier_id)
+        : []
+    );
+  } catch (err) {
+    next(err);
+  }
+};
+
+exports.getVerifierQrCodeFile = async (req, res, next) => {
+  try {
+    const order = await Order.findById(req.params.id, req.user);
+    if (!order) throw new NotFoundError("Order not found");
+    if (
+      !order.field_verifier_id ||
+      !(await verifierQrCodes.sendFile(res, order.field_verifier_id, req.params.qrId))
+    ) {
+      throw new NotFoundError("QR code not found");
+    }
   } catch (err) {
     next(err);
   }
@@ -1448,11 +1479,15 @@ exports.saveVerifierPayment = async (req, res, next) => {
     const kmBlank = req.body.km === undefined || req.body.km === null || String(req.body.km).trim() === "";
     const rateBlank = req.body.rate === undefined || req.body.rate === null || String(req.body.rate).trim() === "";
     const extraBlank = req.body.extra === undefined || req.body.extra === null || String(req.body.extra).trim() === "";
-    if (kmBlank && rateBlank && extraBlank && !mode && paidDateBlank && !referenceNo) {
+    const totalBlank = req.body.total === undefined || req.body.total === null || String(req.body.total).trim() === "";
+    if (kmBlank && rateBlank && extraBlank && totalBlank && !mode && paidDateBlank && !referenceNo) {
       throw new BadRequestError("Enter at least one payment value.");
     }
 
-    const total = Math.round((km * rate + extra) * 100) / 100;
+    // A typed total wins. Otherwise it is calculated.
+    const total = totalBlank
+      ? Math.round((km * rate + extra) * 100) / 100
+      : parsePaymentAmount(req.body.total, "Total amount", { allowZero: true });
     const payment = await OrderVerifierPayment.saveForOrder(
       orderId,
       {

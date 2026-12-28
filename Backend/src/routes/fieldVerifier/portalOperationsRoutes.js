@@ -7,6 +7,7 @@ const auth = require("../../middleware/auth"); // Middleware to verify JWT token
 const checkPermission = require("../../middleware/permission"); // Middleware to verify user has required permission
 const beforeUpdateLogger = require("../../middleware/beforeUpdateLogger"); // Middleware to store old data before update for logging
 const activityLogger = require("../../middleware/activityLogger"); // Middleware to log user's activity (create, update, delete)
+const verifierQrUpload = require("../../middleware/verifierQrUpload"); // Reads QR images sent with the form
 const { PROTECTED_ROLE } = require("../../constants/protectedRoles");
 const {
   roleHasPermission,
@@ -38,6 +39,16 @@ router.get(
   checkAddOrEditVerifier,
   fieldVerifierController.locationOptions
 );
+router.get(
+  "/:id/edit-details",
+  checkPermission("edit_field_verifier"),
+  fieldVerifierController.getEditDetails
+);
+router.get(
+  "/:id/qr-codes/:qrId/file",
+  checkPermission("edit_field_verifier"),
+  fieldVerifierController.getQrCodeFile
+);
 router.get("/:id", fieldVerifierController.getById);
 router.post("/check-username", fieldVerifierController.checkUsernameExistence);
 router.post("/check-mobile", fieldVerifierController.findByMobile);
@@ -45,6 +56,7 @@ router.post(
   "/",
   checkPermission("add_field_verifier"), // Check if user has permission to add
   activityLogger("field_verifiers", (req, res) => res.locals.newRecordId), // Log create activity
+  verifierQrUpload,
   fieldVerifierController.create
 );
 router.put(
@@ -52,6 +64,7 @@ router.put(
   checkPermission("edit_field_verifier"), // Check if user has permission to edit
   beforeUpdateLogger("field_verifiers", (req) => req.params.id), // Log old data before update
   activityLogger("field_verifiers", (req) => req.params.id), // Log update activity
+  verifierQrUpload,
   fieldVerifierController.update
 );
 router.patch(

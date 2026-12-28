@@ -70,6 +70,7 @@ import { toast } from "react-toastify";
 import { searchOrdersByRegistration } from "../../api/order.api";
 import ConfirmationModal from "../../components/ConfirmationModal";
 import OrderEditModal from "../../components/OrderEditModal";
+import { OrderVerifierQrCodes } from "../../components/VerifierQrCodes";
 
 // Utility: Convert date to 'time ago' string
 function timeAgo(dateString) {
@@ -408,6 +409,7 @@ function OrderDetails() {
     km: "",
     rate: "",
     extra: "",
+    total: null, // null = calculated, text = typed by the user
     status: "Pending",
     mode: "",
     paidDate: "",
@@ -1862,10 +1864,10 @@ function OrderDetails() {
     return String(value);
   };
 
-  const paymentTotal = () => {
-    const km = Number(paymentFormData.km);
-    const rate = Number(paymentFormData.rate);
-    const extra = paymentFormData.extra === "" ? 0 : Number(paymentFormData.extra);
+  const calculatedTotal = (values) => {
+    const km = Number(values.km);
+    const rate = Number(values.rate);
+    const extra = values.extra === "" ? 0 : Number(values.extra);
     if (!Number.isFinite(km) || !Number.isFinite(rate) || !Number.isFinite(extra)) {
       return "";
     }
@@ -1874,12 +1876,15 @@ function OrderDetails() {
 
   const OpenPaymentModal = () => {
     const saved = order?.verifier_payment;
+    const savedTotalIsTyped =
+      saved && Number(saved.total) !== Number(calculatedTotal(saved));
     setPaymentFormData({
       km: saved ? amountInput(saved.km) : "",
       rate: saved
         ? amountInput(saved.rate)
         : amountInput(order?.verifier_km_rate),
       extra: saved ? amountInput(saved.extra) : "",
+      total: savedTotalIsTyped ? amountInput(saved.total) : null,
       status: saved?.status || "Pending",
       mode: saved?.mode || "",
       paidDate: saved?.paid_date || "",
@@ -2040,7 +2045,7 @@ function OrderDetails() {
 
   const handlePaymentFormChange = (e) => {
     const { name, value } = e.target;
-    if (["km", "rate", "extra"].includes(name)) {
+    if (["km", "rate", "extra", "total"].includes(name)) {
       if (value && !/^\d*\.?\d{0,2}$/.test(value)) return;
       const numValue = parseFloat(value);
       if (!isNaN(numValue) && numValue > 99999999.99) return;
@@ -2051,6 +2056,8 @@ function OrderDetails() {
         : value;
     setPaymentFormData((prev) => ({
       ...prev,
+      // Changing an amount goes back to the calculated total
+      ...(["km", "rate", "extra"].includes(name) ? { total: null } : {}),
       [name]: nextValue,
     }));
   };
@@ -2067,6 +2074,7 @@ function OrderDetails() {
       paymentFormData.km !== "" ||
       paymentFormData.rate !== "" ||
       paymentFormData.extra !== "" ||
+      Boolean(paymentFormData.total) ||
       Boolean(paymentFormData.mode) ||
       Boolean(paymentFormData.paidDate) ||
       Boolean(paymentFormData.referenceNo.trim());
@@ -2094,6 +2102,7 @@ function OrderDetails() {
           km: paymentFormData.km === "" ? 0 : paymentFormData.km,
           rate: paymentFormData.rate === "" ? 0 : paymentFormData.rate,
           extra: paymentFormData.extra === "" ? 0 : paymentFormData.extra,
+          total: paymentFormData.total || null, // null: server calculates
           status: paymentFormData.status || "Pending",
           mode: paymentFormData.mode || null,
           paid_date: paymentFormData.paidDate || null,
@@ -3610,6 +3619,10 @@ function OrderDetails() {
                         placeholder="No UPI ID on verifier profile"
                       />
                     </div>
+                    <OrderVerifierQrCodes
+                      orderId={order?.id}
+                      verifierId={order?.field_verifier_id}
+                    />
                     <div className="form-group">
                       <label htmlFor="verifierKm">Km travelled</label>
                       <input
@@ -3653,13 +3666,22 @@ function OrderDetails() {
                       />
                     </div>
                     <div className="form-group">
-                      <label>Total amount</label>
+                      <label htmlFor="verifierTotal">Total amount</label>
                       <input
                         type="text"
                         className="form-field"
-                        value={paymentTotal()}
-                        readOnly
-                        disabled
+                        id="verifierTotal"
+                        name="total"
+                        value={
+                          paymentFormData.total ??
+                          (Number(calculatedTotal(paymentFormData))
+                            ? calculatedTotal(paymentFormData)
+                            : "")
+                        }
+                        onChange={handlePaymentFormChange}
+                        placeholder={calculatedTotal(paymentFormData) || "0"}
+                        autoComplete="off"
+                        disabled={!order?.field_verifier_id}
                       />
                     </div>
                     <div className="form-group">
