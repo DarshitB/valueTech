@@ -2,20 +2,34 @@ const db = require("../../../db");
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
+// Created once. Building a formatter per date is slow on large lists.
+const INDIA_DAY_FORMAT = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Kolkata",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
 function indiaDay(value) {
   if (!value) return null;
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return null;
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Kolkata",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(date);
+  return INDIA_DAY_FORMAT.format(date);
 }
 
 function inRange(day, from, to) {
   return Boolean(day && day >= from && day <= to);
+}
+
+function groupBy(rows, key) {
+  const map = new Map();
+  rows.forEach((row) => {
+    const id = Number(row[key]);
+    const list = map.get(id);
+    if (list) list.push(row);
+    else map.set(id, [row]);
+  });
+  return map;
 }
 
 function isManager(user) {
@@ -46,9 +60,8 @@ function laterDay(a, b) {
   return a >= b ? a : b;
 }
 
-function assignedDate(order, history, verifierName, nameIsUnique) {
-  const rows = history
-    .filter((row) => Number(row.order_id) === Number(order.id))
+function assignedDate(orderHistory, verifierName, nameIsUnique) {
+  const rows = orderHistory
     .slice()
     .sort((a, b) => new Date(b.changed_at) - new Date(a.changed_at) || b.id - a.id);
 
@@ -146,7 +159,7 @@ function hasWork(totals) {
   );
 }
 
-async function loadScope(user) {
+async function loadScope(user, verifierId) {
   const verifierQuery = db("field_verifiers").select(
     "id",
     "name",
@@ -155,12 +168,8 @@ async function loadScope(user) {
     "deleted_at"
   );
   if (isManager(user)) verifierQuery.where("created_by", user.id);
+  if (verifierId) verifierQuery.where("id", verifierId);
   const verifiers = await verifierQuery;
-  const nameCounts = {};
-  verifiers.forEach((row) => {
-    const key = String(row.name || "");
-    nameCounts[key] = (nameCounts[key] || 0) + 1;
-  });
   // Name uniqueness is global, not only the manager's list.
   const allNames = await db("field_verifiers").select("name");
   const globalCounts = {};
@@ -170,62 +179,71 @@ async function loadScope(user) {
   });
 
   const verifierIds = verifiers.map((row) => row.id);
-  if (!verifierIds.length) {
-    return { verifiers: [], orders: [], history: [], payments: [], media: [], globalCounts };
-  }
+  const scopedOrders = () =>
+    db("orders").whereNull("deleted_at").whereIn("field_verifier_id", verifierIds);
 
-  const orders = await db("orders")
-    .whereNull("deleted_at")
-    .whereIn("field_verifier_id", verifierIds)
-    .select("id", "field_verifier_id");
+  const [orders, history, payments, media] = verifierIds.length
+    ? await Promise.all([
+        scopedOrders().select("id", "field_verifier_id"),
+        // Only the lines assignedDate() can use.
+        db("order_status_history")
+          .whereIn("order_id", scopedOrders().select("id"))
+          .where((query) =>
+            query
+              .where("status_id", 6)
+              .orWhere("activity_extra", "like", "%FIELD VERIFIER changed from%")
+              .orWhereIn("activity_extra", [
+                "Field Verifier Assigned",
+                "Order Assigned to Field Verifier",
+              ])
+          )
+          .select("id", "order_id", "status_id", "activity_extra", "changed_at"),
+        db("order_verifier_payments")
+          .whereIn("order_id", scopedOrders().select("id"))
+          .select("order_id", "km", "extra", "total", "status", "created_at"),
+        // Deleted and rejected images are needed for the Done date.
+        db("order_media_image_video")
+          .whereIn("order_id", scopedOrders().select("id"))
+          .where({ uploader_type: "field_verifiers", media_type: "image" })
+          .select(
+            "id",
+            "order_id",
+            "uploader_type",
+            "media_type",
+            "status",
+            "created_at",
+            "updated_at",
+            "deleted_at"
+          ),
+      ])
+    : [[], [], [], []];
 
-  const orderIds = orders.map((row) => row.id);
-  const history = orderIds.length
-    ? await db("order_status_history")
-        .whereIn("order_id", orderIds)
-        .select("id", "order_id", "status_id", "activity_extra", "changed_at")
-    : [];
-  const payments = orderIds.length
-    ? await db("order_verifier_payments")
-        .whereIn("order_id", orderIds)
-        .select("order_id", "km", "extra", "total", "status", "created_at")
-    : [];
-  const media = orderIds.length
-    ? await db("order_media_image_video")
-        .whereIn("order_id", orderIds)
-        .select(
-          "id",
-          "order_id",
-          "uploader_type",
-          "media_type",
-          "status",
-          "created_at",
-          "updated_at",
-          "deleted_at"
-        )
-    : [];
-
-  return { verifiers, orders, history, payments, media, globalCounts };
+  return {
+    verifiers,
+    ordersByVerifier: groupBy(orders, "field_verifier_id"),
+    historyByOrder: groupBy(history, "order_id"),
+    paymentsByOrder: groupBy(payments, "order_id"),
+    mediaByOrder: groupBy(media, "order_id"),
+    globalCounts,
+  };
 }
 
 function buildVerifierTotals(verifier, scope, from, to) {
   const totals = emptyTotals();
   const days = {};
   const nameIsUnique = (scope.globalCounts[String(verifier.name || "")] || 0) === 1;
-  const orders = scope.orders.filter(
-    (order) => Number(order.field_verifier_id) === Number(verifier.id)
-  );
+  const orders = scope.ordersByVerifier.get(Number(verifier.id)) || [];
 
   orders.forEach((order) => {
-    const assigned = assignedDate(order, scope.history, verifier.name, nameIsUnique);
+    const orderId = Number(order.id);
+    const orderHistory = scope.historyByOrder.get(orderId) || [];
+    const assigned = assignedDate(orderHistory, verifier.name, nameIsUnique);
     if (inRange(assigned, from, to)) {
       totals.assigned += 1;
       addDetail(days, assigned, "assigned", 1);
     }
 
-    const payment = scope.payments.find(
-      (row) => Number(row.order_id) === Number(order.id)
-    );
+    const payment = (scope.paymentsByOrder.get(orderId) || [])[0];
     const paymentDay = payment ? indiaDay(payment.created_at) : null;
     if (payment && inRange(paymentDay, from, to)) {
       const km = Number(payment.km) || 0;
@@ -241,9 +259,7 @@ function buildVerifierTotals(verifier, scope, from, to) {
       if (payment.status === "Pending") totals.pending += total;
     }
 
-    const images = scope.media.filter(
-      (row) => Number(row.order_id) === Number(order.id)
-    );
+    const images = scope.mediaByOrder.get(orderId) || [];
     images.forEach((row) => {
       if (!isVerifierImage(row) || row.deleted_at) return;
       const day = indiaDay(row.created_at);
@@ -307,7 +323,7 @@ const verifierOverview = {
       err.statusCode = 403;
       throw err;
     }
-    const scope = await loadScope(user);
+    const scope = await loadScope(user, verifier.id);
     const scoped = scope.verifiers.find((row) => Number(row.id) === Number(verifierId));
     if (!scoped) {
       const err = new Error("Forbidden");
