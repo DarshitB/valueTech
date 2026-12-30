@@ -1617,6 +1617,16 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
     });
 
 
+    // Machinery uses the embedded Karla font. Laying out before it loads would
+    // split pages with the fallback font's sizes.
+    if (reportType.toLowerCase() === "report_machinery") {
+      try {
+        await page.evaluate(() => document.fonts.ready);
+      } catch (fontWaitErr) {
+        console.warn("Font wait completed with warning:", fontWaitErr.message);
+      }
+    }
+
     // For marine reports, add additional wait to ensure JavaScript pagination completes
     if (isMarineReport) {
       // Wait for any remaining <img> tags to finish loading (or erroring). A
@@ -2089,9 +2099,11 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
 
         const SAFETY_MARGIN = isSummarizedReport
           ? 15
-          : shouldUnstretchForMeasure
-            ? 50
-            : 30;
+          : reportTypeLower === "report_machinery"
+            ? 0
+            : shouldUnstretchForMeasure
+              ? 50
+              : 30;
         const realAvailable =
           PAGE_HEIGHT_PX -
           actualSpacerHeight -
@@ -2126,7 +2138,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
         });
 
         // Find Proposed Owner rows
-        const tbodyRows = Array.from(tbody.querySelectorAll(":scope > tr"));
+        let tbodyRows = Array.from(tbody.querySelectorAll(":scope > tr"));
 
         let proposedOwnerNameRow = null;
         let proposedOwnerAddressRow = null;
@@ -2208,6 +2220,447 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
         const subsequentTheadHeight = baseTheadHeight + proposedOwnerRowsHeight;
         const subsequentAvailable = realAvailable - subsequentTheadHeight;
 
+        // Machinery: a heading-on-top description can continue on the next page.
+        // Split it into paragraph, list-item, and table-row pieces before packing.
+        if (reportTypeLower === "report_machinery") {
+          const pageBudget = Math.min(firstPageAvailable, subsequentAvailable);
+          const isBlankNode = (node) => {
+            if (!node) return true;
+            const savedText = String(node.textContent || "").replace(/\u00a0/g, " ");
+            // A saved new line is content. The editor shows it, so the split must keep it.
+            if (/[\r\n]/.test(savedText)) return false;
+            if (node.nodeType === 3) return !savedText.trim();
+            if (node.nodeType !== 1) return true;
+            if (node.tagName === "BR") return true;
+            if (node.querySelector && node.querySelector("table, img, ul, ol")) return false;
+            return !savedText.trim();
+          };
+          const hasSplitContent = (el) =>
+            !!(el.querySelector && el.querySelector("table, ul, ol, p, div, section, article"));
+          const tableOnlyWrapper = (el) => {
+            if (!el.querySelectorAll) return false;
+            const tables = el.querySelectorAll("table");
+            if (tables.length !== 1) return false;
+            const clone = el.cloneNode(true);
+            clone.querySelectorAll("table").forEach((table) => table.remove());
+            return !String(clone.textContent || "").replace(/\u00a0/g, " ").trim();
+          };
+          const unitsFrom = (container) => {
+            const units = [];
+            let current = [];
+            const flush = () => {
+              if (!current.length) return;
+              const meaningful = current.some((node) => !isBlankNode(node));
+              if (meaningful) units.push({ type: "nodes", nodes: current });
+              else if (units.length) units[units.length - 1].nodes = (units[units.length - 1].nodes || []).concat(current);
+              current = [];
+            };
+            Array.from(container.childNodes).forEach((node) => {
+              if (node.nodeType === 1 && node.tagName === "TABLE") {
+                flush();
+                units.push({ type: "table", table: node, wrapper: null });
+                return;
+              }
+              if (node.nodeType === 1 && node.tagName !== "TABLE" && tableOnlyWrapper(node)) {
+                flush();
+                units.push({ type: "table", table: node.querySelector("table"), wrapper: node });
+                return;
+              }
+              if (node.nodeType === 1 && (node.tagName === "UL" || node.tagName === "OL")) {
+                flush();
+                units.push({ type: "list", list: node });
+                return;
+              }
+              if (node.nodeType === 1 && hasSplitContent(node)) {
+                flush();
+                unitsFrom(node).forEach((unit) => units.push(unit));
+                return;
+              }
+              if (
+                node.nodeType === 1 &&
+                ["DIV", "P", "SECTION", "ARTICLE", "H1", "H2", "H3", "H4", "H5", "H6", "BLOCKQUOTE", "PRE"].includes(node.tagName)
+              ) {
+                flush();
+                if (!isBlankNode(node)) units.push({ type: "nodes", nodes: [node] });
+                else units.push({ type: "spacer", nodes: [node] });
+                return;
+              }
+              if (node.nodeType === 1 && node.tagName === "BR") {
+                const next = node.nextSibling;
+                const nextIsBreak =
+                  next &&
+                  ((next.nodeType === 1 && next.tagName === "BR") ||
+                    (next.nodeType === 3 &&
+                      !String(next.textContent || "").trim() &&
+                      next.nextSibling &&
+                      next.nextSibling.nodeType === 1 &&
+                      next.nextSibling.tagName === "BR"));
+                if (nextIsBreak) {
+                  flush();
+                  units.push({ type: "spacer", nodes: [node] });
+                  return;
+                }
+                current.push(node);
+                return;
+              }
+              if (node.nodeType === 1 && isBlankNode(node) && node.tagName !== "BR") {
+                flush();
+                units.push({ type: "spacer", nodes: [node] });
+                return;
+              }
+              current.push(node);
+            });
+            flush();
+            return units;
+          };
+          const lockTableColumns = (table) => {
+            table.style.tableLayout = "auto";
+            table.style.width = "100%";
+            void table.offsetWidth;
+            const rows = Array.from(table.rows);
+            if (!rows.length) return;
+            let colCount = 0;
+            rows.forEach((row) => {
+              let count = 0;
+              Array.from(row.cells).forEach((cell) => {
+                count += cell.colSpan || 1;
+              });
+              if (count > colCount) colCount = count;
+            });
+            const widths = new Array(colCount).fill(0);
+            const occupy = [];
+            rows.forEach((row, rowIndex) => {
+              if (!occupy[rowIndex]) occupy[rowIndex] = [];
+              let col = 0;
+              Array.from(row.cells).forEach((cell) => {
+                while (occupy[rowIndex][col]) col++;
+                const span = cell.colSpan || 1;
+                const rowSpan = cell.rowSpan || 1;
+                const width = cell.getBoundingClientRect().width;
+                if (span === 1 && width > widths[col]) widths[col] = width;
+                for (let r = 0; r < rowSpan; r++) {
+                  if (!occupy[rowIndex + r]) occupy[rowIndex + r] = [];
+                  for (let c = 0; c < span; c++) occupy[rowIndex + r][col + c] = true;
+                }
+                col += span;
+              });
+            });
+            const tableWidth = table.getBoundingClientRect().width || 1;
+            const measured = widths.reduce((sum, width) => sum + width, 0);
+            if (measured <= 0) return;
+            let colgroup = table.querySelector(":scope > colgroup");
+            if (!colgroup) {
+              colgroup = document.createElement("colgroup");
+              table.insertBefore(colgroup, table.firstChild);
+            }
+            colgroup.innerHTML = "";
+            widths.forEach((width) => {
+              const col = document.createElement("col");
+              const px = width > 0 ? width : tableWidth / colCount;
+              col.style.width = `${(px / tableWidth) * 100}%`;
+              colgroup.appendChild(col);
+            });
+            table.style.tableLayout = "fixed";
+            table.style.width = "100%";
+          };
+          const rowIsHeader = (row) => {
+            const cells = Array.from(row.cells);
+            if (cells.length < 2) return false;
+            return cells.every((cell) => {
+              if (cell.tagName === "TH") return true;
+              const text = String(cell.textContent || "").trim();
+              if (!text) return false;
+              const bold = cell.querySelector("b, strong");
+              return !!(bold && String(bold.textContent || "").trim() === text);
+            });
+          };
+          const makeTextRow = (sampleRow, fill) => {
+            const newRow = sampleRow.cloneNode(false);
+            newRow.classList.add("stack-text-row", "stack-text-part");
+            const cell = sampleRow.cells[0].cloneNode(false);
+            fill(cell);
+            newRow.appendChild(cell);
+            return newRow;
+          };
+          const appendTablePieces = (sampleRow, table, outRows, wrapper) => {
+            lockTableColumns(table);
+            const rows = Array.from(table.rows);
+            if (!rows.length) return;
+            const headerCount = table.tHead && table.tHead.rows.length
+              ? table.tHead.rows.length
+              : rowIsHeader(rows[0])
+                ? 1
+                : 0;
+            const headerRows = rows.slice(0, headerCount);
+            const groups = [];
+            let index = headerCount;
+            while (index < rows.length) {
+              let end = index;
+              let grew = true;
+              while (grew) {
+                grew = false;
+                for (let r = index; r <= end; r++) {
+                  Array.from(rows[r].cells).forEach((cell) => {
+                    const span = cell.rowSpan || 1;
+                    if (r + span - 1 > end) {
+                      end = Math.min(rows.length - 1, r + span - 1);
+                      grew = true;
+                    }
+                  });
+                }
+              }
+              groups.push(rows.slice(index, end + 1));
+              index = end + 1;
+            }
+            if (!groups.length) groups.push([]);
+            const tableId = `stack-table-${Math.random().toString(36).slice(2, 9)}`;
+            groups.forEach((group, groupIndex) => {
+              const pieceRow = makeTextRow(sampleRow, (cell) => {
+                const piece = table.cloneNode(false);
+                const colgroup = table.querySelector(":scope > colgroup");
+                if (colgroup) piece.appendChild(colgroup.cloneNode(true));
+                const body = document.createElement("tbody");
+                headerRows.forEach((headerRow) => {
+                  const headerClone = headerRow.cloneNode(true);
+                  if (groupIndex > 0) headerClone.setAttribute("data-repeat-header", "1");
+                  body.appendChild(headerClone);
+                });
+                group.forEach((bodyRow) => body.appendChild(bodyRow.cloneNode(true)));
+                piece.appendChild(body);
+                piece.setAttribute("data-stack-table", tableId);
+                if (wrapper) {
+                  const wrapClone = wrapper.cloneNode(true);
+                  const innerTable = wrapClone.querySelector("table");
+                  if (innerTable) innerTable.replaceWith(piece);
+                  else wrapClone.appendChild(piece);
+                  cell.appendChild(wrapClone);
+                } else {
+                  cell.appendChild(piece);
+                }
+              });
+              pieceRow.setAttribute("data-stack-table", tableId);
+              if (groupIndex > 0) pieceRow.setAttribute("data-stack-table-cont", "1");
+              outRows.push(pieceRow);
+            });
+          };
+          const splitTallTextRow = (row, limit) => {
+            const cell = row.cells[0];
+            if (!cell || cell.querySelector("table")) return;
+            let guard = 0;
+            let current = row;
+            while (current.offsetHeight > limit && guard < 30) {
+              guard++;
+              const td = current.cells[0];
+              const walker = document.createTreeWalker(td, NodeFilter.SHOW_TEXT);
+              let lastGood = null;
+              let node = walker.nextNode();
+              let stopped = false;
+              const fitsThrough = (textNode, offset) => {
+                const range = document.createRange();
+                range.setStart(td, 0);
+                range.setEnd(textNode, offset);
+                const rects = Array.from(range.getClientRects());
+                if (!rects.length) return true;
+                const top = td.getBoundingClientRect().top;
+                let bottom = top;
+                rects.forEach((rect) => {
+                  if (rect.bottom > bottom) bottom = rect.bottom;
+                });
+                const padBottom = parseFloat(getComputedStyle(td).paddingBottom) || 0;
+                return bottom - top + padBottom + 1 <= limit;
+              };
+              while (node && !stopped) {
+                const text = node.textContent || "";
+                for (let offset = 1; offset <= text.length; offset++) {
+                  const atBreak = offset === text.length || /\s/.test(text[offset - 1]);
+                  if (!atBreak) continue;
+                  if (fitsThrough(node, offset)) lastGood = { node, offset };
+                  else {
+                    stopped = true;
+                    break;
+                  }
+                }
+                node = walker.nextNode();
+              }
+              if (!lastGood) break;
+              const after = document.createRange();
+              after.setStart(lastGood.node, lastGood.offset);
+              after.setEnd(td, td.childNodes.length);
+              const fragment = after.extractContents();
+              if (!String(fragment.textContent || "").trim() && !fragment.querySelector("img")) {
+                td.appendChild(fragment);
+                break;
+              }
+              const nextRow = current.cloneNode(false);
+              nextRow.classList.add("stack-text-row", "stack-text-part");
+              const nextCell = td.cloneNode(false);
+              nextCell.appendChild(fragment);
+              nextRow.appendChild(nextCell);
+              current.parentNode.insertBefore(nextRow, current.nextSibling);
+              current = nextRow;
+            }
+          };
+
+          Array.from(tbody.querySelectorAll(":scope > tr.stack-text-row")).forEach((textRow) => {
+            const cell = textRow.cells[0];
+            if (!cell) return;
+            const units = unitsFrom(cell);
+            if (units.length <= 1 && !(units[0] && units[0].type === "table") && !(units[0] && units[0].type === "list")) {
+              return;
+            }
+            const newRows = [];
+            units.forEach((unit) => {
+              if (unit.type === "spacer") {
+                newRows.push(
+                  makeTextRow(textRow, (target) => {
+                    (unit.nodes || []).forEach((node) => target.appendChild(node));
+                  })
+                );
+                return;
+              }
+              if (unit.type === "table") {
+                appendTablePieces(textRow, unit.table, newRows, unit.wrapper);
+                return;
+              }
+              if (unit.type === "list") {
+                const items = Array.from(unit.list.children).filter((child) => child.tagName === "LI");
+                items.forEach((item, itemIndex) => {
+                  newRows.push(
+                    makeTextRow(textRow, (target) => {
+                      const list = unit.list.cloneNode(false);
+                      if (unit.list.tagName === "OL") {
+                        const start = parseInt(unit.list.getAttribute("start") || "1", 10) || 1;
+                        list.setAttribute("start", String(start + itemIndex));
+                      }
+                      list.appendChild(item.cloneNode(true));
+                      target.appendChild(list);
+                    })
+                  );
+                });
+                return;
+              }
+              newRows.push(
+                makeTextRow(textRow, (target) => {
+                  (unit.nodes || []).forEach((node) => target.appendChild(node));
+                })
+              );
+            });
+            if (!newRows.length) return;
+            newRows.forEach((newRow) => textRow.parentNode.insertBefore(newRow, textRow));
+            textRow.remove();
+          });
+
+          Array.from(tbody.querySelectorAll(":scope > tr.stack-text-row")).forEach((textRow) => {
+            let limit = pageBudget;
+            const prev = textRow.previousElementSibling;
+            if (prev && prev.classList.contains("stack-heading-row")) {
+              limit -= prev.offsetHeight;
+            }
+            if (limit > 40) splitTallTextRow(textRow, limit);
+          });
+
+          tbodyRows = Array.from(tbody.querySelectorAll(":scope > tr"));
+          tyreImageRow = null;
+          signatureRow = null;
+          tyreImageIndex = -1;
+          signatureIndex = -1;
+          groupedRowsHeight = 0;
+          for (let i = 0; i < tbodyRows.length; i++) {
+            const row = tbodyRows[i];
+            if (row.classList.contains("tyre-image-row")) {
+              tyreImageRow = row;
+              tyreImageIndex = i;
+              groupedRowsHeight += row.offsetHeight;
+            } else if (row.classList.contains("signature-row")) {
+              signatureRow = row;
+              signatureIndex = i;
+              groupedRowsHeight += row.offsetHeight;
+              break;
+            }
+          }
+        }
+
+        const mergeMachineryStackTables = (pageBody) => {
+          if (!pageBody) return;
+          let row = pageBody.rows[0];
+          while (row) {
+            const next = row.nextElementSibling;
+            const tableId = row.getAttribute("data-stack-table");
+            if (
+              tableId &&
+              next &&
+              next.getAttribute("data-stack-table") === tableId
+            ) {
+              const table = row.querySelector("table");
+              const nextTable = next.querySelector("table");
+              const body = table && (table.tBodies[0] || table);
+              if (body && nextTable) {
+                Array.from(nextTable.rows).forEach((tableRow) => {
+                  if (tableRow.getAttribute("data-repeat-header")) return;
+                  body.appendChild(tableRow);
+                });
+              }
+              const keepCell = row.cells[0];
+              const nextCell = next.cells[0];
+              if (keepCell && nextCell) {
+                Array.from(nextCell.childNodes).forEach((node) => {
+                  if (node.nodeType === 1 && node.tagName === "TABLE") return;
+                  if (node.nodeType === 1 && node.querySelector && node.querySelector("table") && !String(node.textContent || "").replace(nextTable.textContent || "", "").trim()) {
+                    return;
+                  }
+                  keepCell.appendChild(node);
+                });
+              }
+              next.remove();
+              continue;
+            }
+            row = next;
+          }
+        };
+
+        const mergeMachineryDescriptionRows = (pageBody) => {
+          if (!pageBody) return;
+          let row = pageBody.rows[0];
+          while (row) {
+            const next = row.nextElementSibling;
+            if (
+              row.classList.contains("stack-text-row") &&
+              next &&
+              next.classList.contains("stack-text-row")
+            ) {
+              const cell = row.cells[0];
+              const nextCell = next.cells[0];
+              if (cell && nextCell) {
+                while (nextCell.firstChild) cell.appendChild(nextCell.firstChild);
+              }
+              next.remove();
+              continue;
+            }
+            row = next;
+          }
+        };
+
+        const machineryStackStart = (rows, index) => {
+          let count = 0;
+          let height = 0;
+          for (let j = index; j < rows.length; j++) {
+            const cls = rows[j].classList;
+            if (j > index && cls.contains("stack-block-start")) break;
+            if (cls.contains("stack-gap-row") || cls.contains("stack-heading-row")) {
+              count++;
+              height += rows[j].offsetHeight;
+              continue;
+            }
+            if (cls.contains("stack-text-row")) {
+              count++;
+              height += rows[j].offsetHeight;
+              break;
+            }
+            break;
+          }
+          return { count, height };
+        };
+
         // Calculate split points for all pages
         const splitPoints = [];
         let currentRowIndex = 0;
@@ -2265,6 +2718,42 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
               continue;
             }
 
+            // Machinery: photograph and collage stay together so AMOUNT IN WORDS can span both.
+            if (
+              reportTypeLower === "report_machinery" &&
+              tbodyRows[i].classList.contains("photo-collage-row") &&
+              tbodyRows[i + 1] &&
+              tbodyRows[i + 1].classList.contains("collage-row")
+            ) {
+              const pairHeight =
+                tbodyRows[i].offsetHeight + tbodyRows[i + 1].offsetHeight;
+              if (accHeight + pairHeight <= availableSpace || rowsInThisPage === 0) {
+                accHeight += pairHeight;
+                rowsInThisPage += 2;
+                actualRowsProcessed += 2;
+                i += 1;
+                continue;
+              }
+              break;
+            }
+
+            // Machinery: heading stays with the first description row.
+            // Later description rows may continue on the next page.
+            if (
+              reportTypeLower === "report_machinery" &&
+              tbodyRows[i].classList.contains("stack-block-start")
+            ) {
+              const start = machineryStackStart(tbodyRows, i);
+              if (accHeight + start.height <= availableSpace || rowsInThisPage === 0) {
+                accHeight += start.height;
+                rowsInThisPage += start.count;
+                actualRowsProcessed += start.count;
+                i += start.count - 1;
+                continue;
+              }
+              break;
+            }
+
             // Normal row processing
             const hasLongText = Array.from(tbodyRows[i].querySelectorAll("td")).some(
               (td) => {
@@ -2289,9 +2778,30 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
           }
 
           if (rowsInThisPage === 0 && currentRowIndex < tbodyRows.length) {
-            rowsInThisPage = 1;
-            actualRowsProcessed = 1;
-            accHeight = tbodyRows[currentRowIndex].offsetHeight;
+            if (
+              reportTypeLower === "report_machinery" &&
+              tbodyRows[currentRowIndex].classList.contains("photo-collage-row") &&
+              tbodyRows[currentRowIndex + 1] &&
+              tbodyRows[currentRowIndex + 1].classList.contains("collage-row")
+            ) {
+              rowsInThisPage = 2;
+              actualRowsProcessed = 2;
+              accHeight =
+                tbodyRows[currentRowIndex].offsetHeight +
+                tbodyRows[currentRowIndex + 1].offsetHeight;
+            } else if (
+              reportTypeLower === "report_machinery" &&
+              tbodyRows[currentRowIndex].classList.contains("stack-block-start")
+            ) {
+              const start = machineryStackStart(tbodyRows, currentRowIndex);
+              rowsInThisPage = start.count;
+              actualRowsProcessed = start.count;
+              accHeight = start.height;
+            } else {
+              rowsInThisPage = 1;
+              actualRowsProcessed = 1;
+              accHeight = tbodyRows[currentRowIndex].offsetHeight;
+            }
           }
 
           // Check if this would create an empty or near-empty next page
@@ -2316,6 +2826,40 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
               ) {
                 skippedRows++;
                 continue;
+              }
+
+              if (
+                reportTypeLower === "report_machinery" &&
+                tbodyRows[i].classList.contains("photo-collage-row") &&
+                tbodyRows[i + 1] &&
+                tbodyRows[i + 1].classList.contains("collage-row")
+              ) {
+                const pairHeight =
+                  tbodyRows[i].offsetHeight + tbodyRows[i + 1].offsetHeight;
+                if (testHeight + pairHeight <= availableSpace * 1.01) {
+                  testHeight += pairHeight;
+                  testRowsToAdd += 2;
+                  i += 1;
+                  continue;
+                }
+                canFitRemaining = false;
+                break;
+              }
+
+              if (
+                reportTypeLower === "report_machinery" &&
+                tbodyRows[i].classList.contains("stack-block-start")
+              ) {
+                const start = machineryStackStart(tbodyRows, i);
+                const blockThreshold = availableSpace * 1.01;
+                if (testHeight + start.height <= blockThreshold) {
+                  testHeight += start.height;
+                  testRowsToAdd += start.count;
+                  i += start.count - 1;
+                  continue;
+                }
+                canFitRemaining = false;
+                break;
               }
 
               const rowHeight = tbodyRows[i].offsetHeight;
@@ -2427,6 +2971,10 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
           const spaceUsageReasonable = spaceUsed / spaceAvailable < 0.95;
 
           if (allRowsProcessed && spaceUsageReasonable) {
+            if (reportTypeLower === "report_machinery") {
+              mergeMachineryStackTables(tbody);
+              mergeMachineryDescriptionRows(tbody);
+            }
             document.body.classList.add("single-page");
             origTable.classList.add("last-page");
             return {
@@ -2531,6 +3079,15 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
               continue;
             }
 
+            // Machinery: a stacked section that starts the page keeps no top gap.
+            if (
+              reportTypeLower === "report_machinery" &&
+              tbodyRowsAdded === 0 &&
+              tbodyRows[i].classList.contains("stack-gap-row")
+            ) {
+              continue;
+            }
+
             newTbody.appendChild(tbodyRows[i].cloneNode(true));
             tbodyRowsAdded++;
           }
@@ -2588,8 +3145,41 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
               guard++;
               const lastRow = tb.rows[tb.rows.length - 1];
               let rowsToMove = [lastRow];
-              // Keep tyre + signature together when moving
+              // Machinery: move one overflowing description row.
+              // Keep the heading with its first description row.
               if (
+                reportTypeLower === "report_machinery" &&
+                (lastRow.classList.contains("stack-text-row") ||
+                  lastRow.classList.contains("stack-heading-row") ||
+                  lastRow.classList.contains("stack-gap-row"))
+              ) {
+                const startRows = [];
+                if (lastRow.classList.contains("stack-text-row")) {
+                  startRows.unshift(lastRow);
+                  const prev = tb.rows[tb.rows.length - 2];
+                  if (prev && prev.classList.contains("stack-heading-row")) {
+                    startRows.unshift(prev);
+                    const gap = tb.rows[tb.rows.length - 3];
+                    if (gap && gap.classList.contains("stack-block-start")) {
+                      startRows.unshift(gap);
+                    }
+                  }
+                } else if (lastRow.classList.contains("stack-heading-row")) {
+                  startRows.unshift(lastRow);
+                  const gap = tb.rows[tb.rows.length - 2];
+                  if (gap && gap.classList.contains("stack-block-start")) {
+                    startRows.unshift(gap);
+                  }
+                }
+                if (startRows.length > 1) rowsToMove = startRows;
+              } else if (
+                reportTypeLower === "report_machinery" &&
+                lastRow.classList.contains("collage-row") &&
+                tb.rows.length >= 2 &&
+                tb.rows[tb.rows.length - 2].classList.contains("photo-collage-row")
+              ) {
+                rowsToMove = [tb.rows[tb.rows.length - 2], lastRow];
+              } else if (
                 lastRow.classList.contains("signature-row") &&
                 tb.rows.length >= 2 &&
                 tb.rows[tb.rows.length - 2].classList.contains("tyre-image-row")
@@ -2636,6 +3226,170 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
               table.style.pageBreakAfter = "auto";
               table.classList.add("last-page");
             }
+          }
+
+          if (reportTypeLower === "report_machinery") {
+            const joinMachineryPage = (pageBody) => {
+              mergeMachineryStackTables(pageBody);
+              mergeMachineryDescriptionRows(pageBody);
+            };
+            const joinContinuationIntoLastTable = (pageBody) => {
+              if (!pageBody || pageBody.rows.length < 2) return;
+              const last = pageBody.rows[pageBody.rows.length - 1];
+              const prev = pageBody.rows[pageBody.rows.length - 2];
+              const tableId = last.getAttribute("data-stack-table");
+              if (
+                !tableId ||
+                !prev.classList.contains("stack-text-row") ||
+                !last.classList.contains("stack-text-row")
+              ) {
+                return;
+              }
+              const prevCell = prev.cells[0];
+              const source = last.querySelector("table[data-stack-table]");
+              if (!prevCell || !source) return;
+              const tablesInCell = Array.from(
+                prevCell.querySelectorAll("table[data-stack-table]")
+              );
+              const target = tablesInCell
+                .slice()
+                .reverse()
+                .find((item) => item.getAttribute("data-stack-table") === tableId);
+              if (!target) return;
+              const targetBody = target.tBodies[0] || target;
+              Array.from(source.rows).forEach((tableRow) => {
+                if (tableRow.getAttribute("data-repeat-header")) return;
+                targetBody.appendChild(tableRow);
+              });
+              source.remove();
+              const leftover = String(last.textContent || "").replace(/\u00a0/g, " ").trim();
+              if (!leftover && !last.querySelector("table, img")) last.remove();
+            };
+            const rowsToPull = (pageBody) => {
+              if (!pageBody || !pageBody.rows.length) return [];
+              const first = pageBody.rows[0];
+              if (
+                first.classList.contains("photo-collage-row") &&
+                pageBody.rows[1] &&
+                pageBody.rows[1].classList.contains("collage-row")
+              ) {
+                return [first, pageBody.rows[1]];
+              }
+              if (
+                first.classList.contains("tyre-image-row") &&
+                pageBody.rows[1] &&
+                pageBody.rows[1].classList.contains("signature-row")
+              ) {
+                return [first, pageBody.rows[1]];
+              }
+              if (
+                first.classList.contains("stack-gap-row") ||
+                first.classList.contains("stack-heading-row")
+              ) {
+                const group = [];
+                let index = 0;
+                if (first.classList.contains("stack-gap-row") && pageBody.rows[1]) {
+                  group.push(first);
+                  index = 1;
+                }
+                const heading = pageBody.rows[index];
+                if (!heading || !heading.classList.contains("stack-heading-row")) {
+                  return group.length ? group : [first];
+                }
+                group.push(heading);
+                const text = pageBody.rows[index + 1];
+                if (text && text.classList.contains("stack-text-row")) {
+                  group.push(text);
+                }
+                return group;
+              }
+              return [first];
+            };
+            const ensureGapBeforeHeading = (pageBody, headingRow) => {
+              if (!headingRow || !pageBody.rows.length) return;
+              if (headingRow === pageBody.rows[0]) return;
+              const prev = headingRow.previousElementSibling;
+              if (prev && prev.classList.contains("stack-gap-row")) return;
+              const gap = document.createElement("tr");
+              gap.className = "stack-gap-row stack-block-start";
+              const cell = document.createElement("td");
+              cell.colSpan = 6;
+              gap.appendChild(cell);
+              pageBody.insertBefore(gap, headingRow);
+            };
+
+            tables.forEach((pageTable) => {
+              const tb = pageTable.querySelector("tbody");
+              if (!tb || !tb.rows.length) return;
+              if (tb.rows[0].classList.contains("stack-gap-row")) {
+                tb.rows[0].remove();
+              }
+            });
+
+            // Split pieces were measured before the join, so a page can look
+            // full and still have room after same-page rows are joined.
+            // Pull the next rows up while the joined page still fits.
+            // Keep the next page unjoined until this page stops pulling,
+            // otherwise one joined description row would move as a whole.
+            let pageIndex = 0;
+            let pullGuard = 0;
+            while (pageIndex < tables.length - 1 && pullGuard < 200) {
+              const table = tables[pageIndex];
+              const tb = table.querySelector("tbody");
+              if (!tb) {
+                pageIndex++;
+                continue;
+              }
+              joinMachineryPage(tb);
+              const nextTable = tables[pageIndex + 1];
+              const nextTb = nextTable.querySelector("tbody");
+              const pullRows = rowsToPull(nextTb);
+              if (!pullRows.length) {
+                pageIndex++;
+                continue;
+              }
+              pullGuard++;
+              const currentSnap = tb.innerHTML;
+              const nextSnap = nextTb.innerHTML;
+              pullRows.forEach((row) => tb.appendChild(row));
+              const movedHeading = Array.from(tb.rows).find(
+                (row) =>
+                  row.classList.contains("stack-heading-row") &&
+                  pullRows.includes(row)
+              );
+              if (movedHeading) ensureGapBeforeHeading(tb, movedHeading);
+              joinContinuationIntoLastTable(tb);
+              joinMachineryPage(tb);
+              void table.offsetHeight;
+              if (table.offsetHeight > maxPageContentHeight) {
+                tb.innerHTML = currentSnap;
+                nextTb.innerHTML = nextSnap;
+                joinMachineryPage(nextTb);
+                pageIndex++;
+                continue;
+              }
+              if (!nextTb.rows.length) {
+                nextTable.remove();
+                tables.splice(pageIndex + 1, 1);
+              } else if (nextTb.rows[0].classList.contains("stack-gap-row")) {
+                nextTb.rows[0].remove();
+              }
+            }
+
+            tables.forEach((pageTable) => {
+              const tb = pageTable.querySelector("tbody");
+              if (tb && tb.rows.length) joinMachineryPage(tb);
+            });
+
+            tables.forEach((pageTable, idx) => {
+              if (idx < tables.length - 1) {
+                pageTable.style.pageBreakAfter = "always";
+                pageTable.classList.remove("last-page");
+              } else {
+                pageTable.style.pageBreakAfter = "auto";
+                pageTable.classList.add("last-page");
+              }
+            });
           }
 
           if (needsFooter) {
@@ -3364,7 +4118,6 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
     await browser.close();
   }
 }
-
 /**
  * Generate HTML content for the report template
  * @param {string} reportType - Type of report

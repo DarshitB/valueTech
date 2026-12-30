@@ -3,6 +3,22 @@
  * Preserves HTML tags and converts line breaks to <br> tags
  * This is used by Machinery report template and its helper functions
  */
+// Karla (OFL license, see src/fonts/Karla-OFL.txt), embedded so PDF needs no internet.
+const KARLA_FONT_BASE64 = require("fs")
+    .readFileSync(require("path").join(__dirname, "../../../../fonts/Karla-Variable.ttf"))
+    .toString("base64");
+
+const stackedSectionBlock = (label, valueHtml, textAttrs = "") => `
+        <tr class="stack-gap-row stack-block-start">
+            <td colspan="6"></td>
+        </tr>
+        <tr class="stack-heading-row">
+            <th colspan="6">${label || ""}</th>
+        </tr>
+        <tr class="stack-text-row">
+            <td colspan="6"${textAttrs}>${valueHtml || ""}</td>
+        </tr>`;
+
 const renderFieldValue = (value) => {
     if (!value) return "";
     // Convert string to string if it's not already
@@ -36,6 +52,13 @@ function generateMachineryReportHTML(
 <html>
 <head>
     <style>
+        @font-face {
+            font-family: 'Karla';
+            src: url(data:font/ttf;base64,${KARLA_FONT_BASE64}) format('truetype');
+            font-weight: 200 800;
+            font-style: normal;
+        }
+
          /* ============================================
            CONFIGURABLE BOTTOM SPACE - CHANGE HERE
            Same approach as top spacer (225px) - this repeats on every page
@@ -51,7 +74,8 @@ function generateMachineryReportHTML(
         }
         
         body {
-            font-family: Arial, sans-serif;
+            font-family: 'Karla', Arial, sans-serif;
+            font-weight: 500;
             padding: 0px;
             margin: 0px;
             box-sizing: border-box;
@@ -93,7 +117,7 @@ function generateMachineryReportHTML(
         }
         
         .footer .page-number .number {
-            font-weight: bold;
+            font-weight: 800;
             color: #000;
         }
         
@@ -248,7 +272,7 @@ body.single-page{
         }
         
         tfoot .footer-row .page-number {
-            font-weight: bold;
+            font-weight: 800;
             color: #000;
         }
         
@@ -310,7 +334,7 @@ body.single-page{
             /* Note: This may not work with Puppeteer, page numbers may need to be injected via JavaScript */
             .footer .page-number .number::before {
                 content: counter(page);
-                font-weight: bold;
+                font-weight: 800;
                 color: #000;
             }
             
@@ -334,8 +358,8 @@ body.single-page{
             /* Page number styling - JavaScript will set the actual page number */
             tfoot .footer-row .page-number .page-number-value {
                 display: inline-block;
-                font-size: 10px;
-                font-weight: bold;
+                font-size: 11px;
+                font-weight: 800;
             }
             
             /* Hide continue text on last page */
@@ -362,15 +386,96 @@ body.single-page{
 
         th, td {
             border: 1px solid #000;
-            padding: 1.5px;
+            padding: 4px;
             text-align: center;
-            font-size: 9.3px;
+            font-size: 10.5px;
             text-transform: uppercase;
             word-wrap: break-word;
+        }
+        th, b, strong {
+            font-weight: 800;
+        }
+        [style*="font-weight: bold"],
+        [style*="font-weight:bold"],
+        [style*="font-weight: 700"],
+        [style*="font-weight:700"],
+        [style*="font-weight: bolder"],
+        [style*="font-weight:bolder"] {
+            font-weight: 800 !important;
         }
         td.flex-wysiwyg-value {
             text-align: start;
             text-transform: none;
+            white-space: pre-wrap;
+        }
+        td.flex-wysiwyg-value table td,
+        td.flex-wysiwyg-value table th {
+            white-space: normal;
+        }
+        tr.stack-gap-row td,
+        tr.disclaimer-gap-row td {
+            border: none;
+            height: 8px;
+            padding: 0;
+            background: transparent;
+        }
+        tr.stack-heading-row th,
+        tr.disclaimer-heading-row th {
+            background: #eee6ea;
+            text-align: center;
+            font-weight: 800;
+        }
+        table.main-table th[colspan="6"] {
+            background-color: #eee6ea;
+        }
+        table.main-table tr.report-title-row th {
+            background: transparent;
+            background-color: transparent;
+        }
+        th,
+        table.main-table td[colspan="6"] {
+            padding-top: 5px;
+            padding-bottom: 5px;
+        }
+        table.main-table tr.stack-gap-row td,
+        table.main-table tr.disclaimer-gap-row td,
+        table.main-table tr.spacer-row td,
+        table.main-table tr.column-definition-row td {
+            padding: 0;
+        }
+        table.main-table tr.tyre-image-row td,
+        table.main-table tr.signature-row td {
+            padding: 4px;
+        }
+        tr.stack-text-row td,
+        tr.disclaimer-text-row td {
+            text-align: left;
+            font-weight: 500;
+            white-space: pre-wrap;
+        }
+        table.main-table tr.stack-text-row + tr.stack-text-row > td {
+            border-top: none;
+            padding-top: 0;
+        }
+        table.main-table tr.stack-text-row:has(+ tr.stack-text-row) > td {
+            padding-bottom: 2px;
+        }
+        table.main-table tr.stack-text-row table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        table.main-table tr[data-stack-table] + tr[data-stack-table-cont] tr[data-repeat-header] {
+            display: none;
+        }
+        table.main-table tr.stack-text-row table td,
+        table.main-table tr.stack-text-row table th {
+            width: auto !important;
+            min-width: 0 !important;
+            max-width: none !important;
+            text-align: start;
+            text-transform: none;
+            vertical-align: top;
+            white-space: normal;
         }
         table.main-table th,
         table.main-table td {
@@ -391,13 +496,13 @@ body.single-page{
             left: 50%;
             transform: translate(-50%, -50%) rotate(-45deg);
             font-size: 120px;
-            font-weight: bold;
+            font-weight: 800;
             color: rgba(0, 0, 0, 0.15);
             z-index: 9999;
             pointer-events: none;
             user-select: none;
             white-space: nowrap;
-            font-family: Arial, sans-serif;
+            font-family: 'Karla', Arial, sans-serif;
         }
         
         @media print {
@@ -428,10 +533,10 @@ body.single-page{
         <tr class="spacer-row">
             <td colspan="6" style="height: 225px; border: none; padding: 0;"></td>
         </tr>
-        <tr>
+        <tr class="report-title-row">
             <th colspan="6">${extraData.bank_name}</th>
         </tr>
-        <tr>
+        <tr class="report-title-row">
             <th colspan="6">${formData.valueation_report_for_heading}</th>
         </tr>
         <tr class="general-details-row" data-first-page-only="true">
@@ -789,47 +894,37 @@ body.single-page{
             <td>FAIR MARKET VALUE:</td>
             <th colspan="2">Rs. ${formData.fair_market_value}</th>
         </tr>
-        <tr>
+        <tr class="photo-collage-row">
             <td>NO OF PHOTOGRAPH:</td>
             <td colspan="3">${String(formData.no_of_photograph || "").toUpperCase().trim() === "NOT APPLICABLE" ? "NOT APPLICABLE" : `${formData.no_of_photograph} PHOTOS`}</td>
             <th rowspan="2" colspan="2">AMOUNT IN WORDS :- ${formData.amount_in_words
         }</th>
         </tr>
-        <tr>
+        <tr class="collage-row">
             <td>NO OF COLLAGE:</td>
             <td colspan="3">${String(formData.no_of_collage || "").toUpperCase().trim() === "NOT APPLICABLE" ? "NOT APPLICABLE" : `${formData.no_of_collage} COLLAGE`}</td>
         </tr>
-        <tr>
-            <td>VALUER COMMENTS/REMARKS:</td>
-            <td colspan="5" style="text-align: left;">${renderFieldValue(formData.valuer_comments_remarks)}</td>
-        </tr>
+        ${stackedSectionBlock("VALUER COMMENTS/REMARKS:", renderFieldValue(formData.valuer_comments_remarks))}
         ${formData.valuer_special_remarks != null &&
             formData.valuer_special_remarks !== ""
-            ? `<tr>
-            <td>VALUER SPECIAL REMARKS:</td>
-            <td colspan="5" style="text-align: left;">${formData.valuer_special_remarks}</td>
-        </tr>`
+            ? stackedSectionBlock("VALUER SPECIAL REMARKS:", formData.valuer_special_remarks)
             : ""
         }
         ${generateFlexibleFieldsForSection(
             formData.flexible_fields || [],
             "OVER_ALL_FEED_BACK_OF_THE_INSPECTED"
         )}
-        <tr>
-            <td>DECLARATION:</td>
-            <td colspan="5" style="text-transform: none;text-align: left;">
-                The aforesaid ${extraData.cat} / ${extraData.subCat
-        } ${extraData.childCat} ${String(formData.valuation_purpose || "").toUpperCase().trim() === "FINANCIAL USAGE / DESKTOP VALUATION"
+        ${stackedSectionBlock(
+            "DECLARATION:",
+            `The aforesaid ${extraData.cat} / ${extraData.subCat} ${extraData.childCat} ${String(formData.valuation_purpose || "").toUpperCase().trim() === "FINANCIAL USAGE / DESKTOP VALUATION"
             ? "inspected by us as per provided documents only. "
             : `inspected by us & found in ${formData.declaration} on the date of my inspection.`
-        }This Report issued for ${formData.valuation_purpose
-        } ${formData.valuation_purpose == "REPO PURPOSE" ? "(REPO)" : ""} of ${extraData.bank_name}, ${extraData.branch_name}, ${extraData.state_name
-        } Only.
-            </td>
-        </tr>
-        <tr>
-            <td>DISCLAIMER:</td>
-            <td colspan="5" style="text-align: left;">${renderFieldValue(formData.disclaimer)}</td>
+        }This Report issued for ${formData.valuation_purpose} ${formData.valuation_purpose == "REPO PURPOSE" ? "(REPO)" : ""} of ${extraData.bank_name}, ${extraData.branch_name}, ${extraData.state_name} Only.`,
+            ' style="text-transform: none;"'
+        )}
+        ${stackedSectionBlock("DISCLAIMER:", renderFieldValue(formData.disclaimer))}
+        <tr class="stack-gap-row">
+            <td colspan="6"></td>
         </tr>
         <tr class="tyre-image-row">
             <td colspan="6" style="height: 58px; position: relative; overflow: hidden; max-width: 0; text-align: center;">
@@ -931,6 +1026,18 @@ function generateFlexibleFieldsForSection(flexibleFields, sectionName) {
     const isWysiwygFlexSection =
         sectionName === "OVER_ALL_FEED_BACK_OF_THE_INSPECTED";
 
+    if (isWysiwygFlexSection) {
+        return sectionFields
+            .map((field) =>
+                stackedSectionBlock(
+                    field.field_label || "",
+                    field.field_value || "",
+                    ' class="flex-wysiwyg-value"'
+                )
+            )
+            .join("");
+    }
+
     let html = "";
 
     // Process fields row by row, ensuring total columns don't exceed 6
@@ -964,7 +1071,7 @@ function generateFlexibleFieldsForSection(flexibleFields, sectionName) {
                     ? ' class="flex-wysiwyg-value"'
                     : "";
                 html += `
-          <td style="font-weight: bold;">${field.field_label || ""}</td>
+          <td style="font-weight: 800;">${field.field_label || ""}</td>
           <td colspan="${valueColSpan}"${valueTdClass}>${field.field_value || ""}</td>
         `;
                 currentRowColumns += fieldColumns;
