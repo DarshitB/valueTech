@@ -1617,9 +1617,15 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
     });
 
 
-    // Machinery uses the embedded Karla font. Laying out before it loads would
-    // split pages with the fallback font's sizes.
-    if (reportType.toLowerCase() === "report_machinery") {
+    // Machinery, Summarized, CV, CE, and AVR use the embedded Karla font. Laying out before
+    // it loads would split pages with the fallback font's sizes.
+    if (
+      reportType.toLowerCase() === "report_machinery" ||
+      reportType.toLowerCase() === "report_summarized" ||
+      reportType.toLowerCase() === "report_cv" ||
+      reportType.toLowerCase() === "report_ce" ||
+      reportType.toLowerCase() === "report_avr"
+    ) {
       try {
         await page.evaluate(() => document.fonts.ready);
       } catch (fontWaitErr) {
@@ -2050,10 +2056,15 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
         // (flex left align / no uppercase) make the splitter pack fewer rows
         // and leave blank bottoms. Measure true content height for those types.
         const reportTypeLower = reportType?.toLowerCase();
+        const usesHeadingOnTop =
+          reportTypeLower === "report_machinery" ||
+          reportTypeLower === "report_summarized" ||
+          reportTypeLower === "report_cv" ||
+          reportTypeLower === "report_ce";
         const shouldUnstretchForMeasure =
           reportTypeLower === "report_cv" ||
           reportTypeLower === "report_ce" ||
-          reportTypeLower === "report_machinery";
+          usesHeadingOnTop;
         if (shouldUnstretchForMeasure) {
           origTable.style.minHeight = "0px";
           origTable.style.height = "auto";
@@ -2098,8 +2109,10 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
         const SUMMARIZED_STAMP_HEIGHT_BUFFER_PX = 80;
 
         const SAFETY_MARGIN = isSummarizedReport
-          ? 15
-          : reportTypeLower === "report_machinery"
+          ? 0
+          : reportTypeLower === "report_machinery" ||
+              reportTypeLower === "report_cv" ||
+              reportTypeLower === "report_ce"
             ? 0
             : shouldUnstretchForMeasure
               ? 50
@@ -2222,7 +2235,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
 
         // Machinery: a heading-on-top description can continue on the next page.
         // Split it into paragraph, list-item, and table-row pieces before packing.
-        if (reportTypeLower === "report_machinery") {
+        if (usesHeadingOnTop) {
           const pageBudget = Math.min(firstPageAvailable, subsequentAvailable);
           const isBlankNode = (node) => {
             if (!node) return true;
@@ -2720,7 +2733,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
 
             // Machinery: photograph and collage stay together so AMOUNT IN WORDS can span both.
             if (
-              reportTypeLower === "report_machinery" &&
+              usesHeadingOnTop &&
               tbodyRows[i].classList.contains("photo-collage-row") &&
               tbodyRows[i + 1] &&
               tbodyRows[i + 1].classList.contains("collage-row")
@@ -2740,7 +2753,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
             // Machinery: heading stays with the first description row.
             // Later description rows may continue on the next page.
             if (
-              reportTypeLower === "report_machinery" &&
+              usesHeadingOnTop &&
               tbodyRows[i].classList.contains("stack-block-start")
             ) {
               const start = machineryStackStart(tbodyRows, i);
@@ -2779,7 +2792,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
 
           if (rowsInThisPage === 0 && currentRowIndex < tbodyRows.length) {
             if (
-              reportTypeLower === "report_machinery" &&
+              usesHeadingOnTop &&
               tbodyRows[currentRowIndex].classList.contains("photo-collage-row") &&
               tbodyRows[currentRowIndex + 1] &&
               tbodyRows[currentRowIndex + 1].classList.contains("collage-row")
@@ -2790,7 +2803,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
                 tbodyRows[currentRowIndex].offsetHeight +
                 tbodyRows[currentRowIndex + 1].offsetHeight;
             } else if (
-              reportTypeLower === "report_machinery" &&
+              usesHeadingOnTop &&
               tbodyRows[currentRowIndex].classList.contains("stack-block-start")
             ) {
               const start = machineryStackStart(tbodyRows, currentRowIndex);
@@ -2829,7 +2842,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
               }
 
               if (
-                reportTypeLower === "report_machinery" &&
+                usesHeadingOnTop &&
                 tbodyRows[i].classList.contains("photo-collage-row") &&
                 tbodyRows[i + 1] &&
                 tbodyRows[i + 1].classList.contains("collage-row")
@@ -2847,7 +2860,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
               }
 
               if (
-                reportTypeLower === "report_machinery" &&
+                usesHeadingOnTop &&
                 tbodyRows[i].classList.contains("stack-block-start")
               ) {
                 const start = machineryStackStart(tbodyRows, i);
@@ -2971,7 +2984,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
           const spaceUsageReasonable = spaceUsed / spaceAvailable < 0.95;
 
           if (allRowsProcessed && spaceUsageReasonable) {
-            if (reportTypeLower === "report_machinery") {
+            if (usesHeadingOnTop) {
               mergeMachineryStackTables(tbody);
               mergeMachineryDescriptionRows(tbody);
             }
@@ -3057,7 +3070,10 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
             const spacingRow = document.createElement("tr");
             spacingRow.style.height = "20px";
             const spacingCell = document.createElement("td");
-            spacingCell.setAttribute("colspan", "6");
+            spacingCell.setAttribute(
+              "colspan",
+              reportTypeLower === "report_summarized" ? "9" : "6"
+            );
             spacingCell.style.cssText =
               "border: none; height: 20px; padding: 0;";
             spacingRow.appendChild(spacingCell);
@@ -3081,7 +3097,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
 
             // Machinery: a stacked section that starts the page keeps no top gap.
             if (
-              reportTypeLower === "report_machinery" &&
+              usesHeadingOnTop &&
               tbodyRowsAdded === 0 &&
               tbodyRows[i].classList.contains("stack-gap-row")
             ) {
@@ -3128,7 +3144,11 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
         // again and the footer page number repeats (PAGE 2 on two sheets).
         // Move overflowing tbody rows forward until each table fits.
         if (shouldUnstretchForMeasure && tables.length > 0) {
-          const maxPageContentHeight = PAGE_HEIGHT_PX - 4;
+          // Summarized letterhead address starts about 29px above the page bottom.
+          // Keep the PAGE row above that address. The 36px stop stays.
+          const maxPageContentHeight = isSummarizedReport
+            ? PAGE_HEIGHT_PX - 36
+            : PAGE_HEIGHT_PX - 4;
           for (let t = 0; t < tables.length; t++) {
             const table = tables[t];
             table.style.minHeight = "0px";
@@ -3148,7 +3168,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
               // Machinery: move one overflowing description row.
               // Keep the heading with its first description row.
               if (
-                reportTypeLower === "report_machinery" &&
+                usesHeadingOnTop &&
                 (lastRow.classList.contains("stack-text-row") ||
                   lastRow.classList.contains("stack-heading-row") ||
                   lastRow.classList.contains("stack-gap-row"))
@@ -3173,7 +3193,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
                 }
                 if (startRows.length > 1) rowsToMove = startRows;
               } else if (
-                reportTypeLower === "report_machinery" &&
+                usesHeadingOnTop &&
                 lastRow.classList.contains("collage-row") &&
                 tb.rows.length >= 2 &&
                 tb.rows[tb.rows.length - 2].classList.contains("photo-collage-row")
@@ -3228,7 +3248,7 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
             }
           }
 
-          if (reportTypeLower === "report_machinery") {
+          if (usesHeadingOnTop) {
             const joinMachineryPage = (pageBody) => {
               mergeMachineryStackTables(pageBody);
               mergeMachineryDescriptionRows(pageBody);
@@ -3313,9 +3333,24 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
               const gap = document.createElement("tr");
               gap.className = "stack-gap-row stack-block-start";
               const cell = document.createElement("td");
-              cell.colSpan = 6;
+              cell.colSpan = reportTypeLower === "report_summarized" ? 9 : 6;
               gap.appendChild(cell);
               pageBody.insertBefore(gap, headingRow);
+            };
+            const ensureGapBeforeStamp = (pageBody) => {
+              if (!pageBody || pageBody.rows.length < 2) return;
+              const tyre = Array.from(pageBody.rows).find((row) =>
+                row.classList.contains("tyre-image-row")
+              );
+              if (!tyre || tyre === pageBody.rows[0]) return;
+              const prev = tyre.previousElementSibling;
+              if (prev && prev.classList.contains("stack-gap-row")) return;
+              const gap = document.createElement("tr");
+              gap.className = "stack-gap-row";
+              const cell = document.createElement("td");
+              cell.colSpan = reportTypeLower === "report_summarized" ? 9 : 6;
+              gap.appendChild(cell);
+              pageBody.insertBefore(gap, tyre);
             };
 
             tables.forEach((pageTable) => {
@@ -3358,6 +3393,11 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
                   pullRows.includes(row)
               );
               if (movedHeading) ensureGapBeforeHeading(tb, movedHeading);
+              if (
+                pullRows.some((row) => row.classList.contains("tyre-image-row"))
+              ) {
+                ensureGapBeforeStamp(tb);
+              }
               joinContinuationIntoLastTable(tb);
               joinMachineryPage(tb);
               void table.offsetHeight;
@@ -3380,6 +3420,74 @@ async function generateReportPDF(reportType, formData, extraData, outputPath) {
               const tb = pageTable.querySelector("tbody");
               if (tb && tb.rows.length) joinMachineryPage(tb);
             });
+
+            // A later block can lose its gap when it started the next page
+            // and the previous block then moved onto that page.
+            tables.forEach((pageTable) => {
+              const tb = pageTable.querySelector("tbody");
+              if (!tb) return;
+              Array.from(tb.rows).forEach((row) => {
+                if (row.classList.contains("stack-heading-row")) {
+                  ensureGapBeforeHeading(tb, row);
+                }
+              });
+              ensureGapBeforeStamp(tb);
+            });
+
+            // The restored stamp gap can make a page taller than one sheet.
+            // Move the stamp forward, and drop that gap if the stamp then starts the page.
+            for (let t = 0; t < tables.length; t++) {
+              const table = tables[t];
+              const tb = table.querySelector("tbody");
+              if (!tb || tb.rows.length < 3) continue;
+              void table.offsetHeight;
+              if (table.offsetHeight <= maxPageContentHeight) continue;
+              const lastRow = tb.rows[tb.rows.length - 1];
+              const tyreRow = tb.rows[tb.rows.length - 2];
+              if (
+                !lastRow.classList.contains("signature-row") ||
+                !tyreRow.classList.contains("tyre-image-row")
+              ) {
+                continue;
+              }
+              const rowsToMove = [tyreRow, lastRow];
+              const gapRow = tb.rows[tb.rows.length - 3];
+              if (
+                gapRow &&
+                gapRow.classList.contains("stack-gap-row") &&
+                !gapRow.classList.contains("stack-block-start")
+              ) {
+                rowsToMove.unshift(gapRow);
+              }
+              let nextTable = tables[t + 1];
+              if (!nextTable) {
+                nextTable = table.cloneNode(false);
+                if (origTable.className) nextTable.className = origTable.className;
+                nextTable.style.cssText =
+                  "width:100%; border-collapse:collapse; margin-top:0; margin-bottom:0; min-height:0; height:auto;";
+                nextTable.style.pageBreakAfter = "auto";
+                const clonedThead = table.querySelector("thead");
+                if (clonedThead) nextTable.appendChild(clonedThead.cloneNode(true));
+                const newTb = document.createElement("tbody");
+                nextTable.appendChild(newTb);
+                if (tfoot) nextTable.appendChild(tfoot.cloneNode(true));
+                table.classList.remove("last-page");
+                table.style.pageBreakAfter = "always";
+                finalWrapper.appendChild(nextTable);
+                tables.push(nextTable);
+              }
+              const nextTb = nextTable.querySelector("tbody");
+              if (!nextTb) continue;
+              for (let r = rowsToMove.length - 1; r >= 0; r--) {
+                nextTb.insertBefore(rowsToMove[r], nextTb.firstChild);
+              }
+              if (
+                nextTb.rows[0] &&
+                nextTb.rows[0].classList.contains("stack-gap-row")
+              ) {
+                nextTb.rows[0].remove();
+              }
+            }
 
             tables.forEach((pageTable, idx) => {
               if (idx < tables.length - 1) {
@@ -4207,9 +4315,17 @@ function generateReportHTML(
   td.flex-wysiwyg-value,
   .main-table td.flex-wysiwyg-value,
   td.flex-wysiwyg-value table th,
-  td.flex-wysiwyg-value table td {
+  td.flex-wysiwyg-value table td,
+  tr.stack-text-row td,
+  .main-table tr.stack-text-row td,
+  tr.stack-text-row table th,
+  tr.stack-text-row table td {
     text-align: left !important;
     text-transform: none !important;
+  }
+  tr.stack-heading-row th,
+  .main-table tr.stack-heading-row th {
+    text-align: center !important;
   }
   /* Footer rows must override the center-align above */
   tfoot .footer-row td { text-align: left !important; border: none !important; }

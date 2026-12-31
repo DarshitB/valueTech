@@ -8,11 +8,11 @@ const KARLA_FONT_BASE64 = require("fs")
     .readFileSync(require("path").join(__dirname, "../../../../fonts/Karla-Variable.ttf"))
     .toString("base64");
 
-const stackedSectionBlock = (label, valueHtml, textAttrs = "") => `
+const stackedSectionBlock = (label, valueHtml, textAttrs = "", headingClass = "") => `
         <tr class="stack-gap-row stack-block-start">
             <td colspan="6"></td>
         </tr>
-        <tr class="stack-heading-row">
+        <tr class="stack-heading-row${headingClass ? " " + headingClass : ""}">
             <th colspan="6">${label || ""}</th>
         </tr>
         <tr class="stack-text-row">
@@ -425,6 +425,9 @@ body.single-page{
             text-align: center;
             font-weight: 800;
         }
+        tr.stack-heading-row.flex-field-heading th {
+            font-weight: 500;
+        }
         table.main-table th[colspan="6"] {
             background-color: #eee6ea;
         }
@@ -773,17 +776,17 @@ body.single-page{
             : ""
         }
 
+        ${generateAdditionalRows(formData, "comments")}
+        ${generateFlexibleFieldsForSection(
+            formData.flexible_fields || [],
+            "COMMENTS_ON_EQUIPMENT_AT_THE_TIME_OF_INSPECTION"
+        )}
         <tr>
             <td>MACHINE COLOUR:</td>
             <td colspan="2">${formData.machine_colour}</td>
             <td>COLOR CONDITION:</td>
             <td colspan="2">${formData.color_condition}</td>
         </tr>
-        ${generateAdditionalRows(formData, "comments")}
-        ${generateFlexibleFieldsForSection(
-            formData.flexible_fields || [],
-            "COMMENTS_ON_EQUIPMENT_AT_THE_TIME_OF_INSPECTION"
-        )}
         <tr>
             <th>DAMAGES IF ANY:</th>
             <td colspan="5">
@@ -1032,7 +1035,8 @@ function generateFlexibleFieldsForSection(flexibleFields, sectionName) {
                 stackedSectionBlock(
                     field.field_label || "",
                     field.field_value || "",
-                    ' class="flex-wysiwyg-value"'
+                    ' class="flex-wysiwyg-value"',
+                    "flex-field-heading"
                 )
             )
             .join("");
@@ -1071,7 +1075,7 @@ function generateFlexibleFieldsForSection(flexibleFields, sectionName) {
                     ? ' class="flex-wysiwyg-value"'
                     : "";
                 html += `
-          <td style="font-weight: 800;">${field.field_label || ""}</td>
+          <td>${field.field_label || ""}</td>
           <td colspan="${valueColSpan}"${valueTdClass}>${field.field_value || ""}</td>
         `;
                 currentRowColumns += fieldColumns;

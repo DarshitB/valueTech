@@ -3,6 +3,11 @@
  * Preserves HTML tags and converts line breaks to <br> tags
  * This is used by AVR report template
  */
+// Karla (OFL license, see src/fonts/Karla-OFL.txt), embedded so PDF needs no internet.
+const KARLA_FONT_BASE64 = require("fs")
+  .readFileSync(require("path").join(__dirname, "../../../../fonts/Karla-Variable.ttf"))
+  .toString("base64");
+
 const renderFieldValue = (value) => {
   if (!value) return "";
   // Convert string to string if it's not already
@@ -36,6 +41,13 @@ function generateAVRReportHTML(
 <html>
 <head>
     <style>
+        @font-face {
+            font-family: 'Karla';
+            src: url(data:font/ttf;base64,${KARLA_FONT_BASE64}) format('truetype');
+            font-weight: 200 800;
+            font-style: normal;
+        }
+
          /* ============================================
            CONFIGURABLE BOTTOM SPACE - CHANGE HERE
            Same approach as top spacer (225px) - this repeats on every page
@@ -51,7 +63,8 @@ function generateAVRReportHTML(
         }
         
         body {
-            font-family: Arial, sans-serif;
+            font-family: 'Karla', Arial, sans-serif;
+            font-weight: 500;
             padding: 0px;
             margin: 0px;
             box-sizing: border-box;
@@ -93,7 +106,7 @@ function generateAVRReportHTML(
         }
         
         .footer .page-number .number {
-            font-weight: bold;
+            font-weight: 800;
             color: #000;
         }
         
@@ -194,13 +207,13 @@ body.single-page{
         tfoot .footer-row td {
             border: none;
             padding: 8px 10px;
-            font-size: 10px;
+            font-size: 11px;
             text-align: left;
             vertical-align: middle;
         }
         
         tfoot .footer-row .page-number {
-            font-weight: bold;
+            font-weight: 800;
             color: #000;
         }
         
@@ -262,7 +275,7 @@ body.single-page{
             /* Note: This may not work with Puppeteer, page numbers may need to be injected via JavaScript */
             .footer .page-number .number::before {
                 content: counter(page);
-                font-weight: bold;
+                font-weight: 800;
                 color: #000;
             }
             
@@ -286,8 +299,8 @@ body.single-page{
             /* Page number styling - JavaScript will set the actual page number */
             tfoot .footer-row .page-number .page-number-value {
                 display: inline-block;
-                font-size: 10px;
-                font-weight: bold;
+                font-size: 11px;
+                font-weight: 800;
             }
             
             /* Hide continue text on last page */
@@ -314,12 +327,23 @@ body.single-page{
 
         th, td {
             border: 1px solid #000;
-            padding: 1.5px;
+            padding: 4px;
             text-align: left;
-            font-size: 9.3px;
+            font-size: 10.5px;
             text-transform: uppercase;
             width: 16.66%;
             word-wrap: break-word;
+        }
+        th, b, strong {
+            font-weight: 800;
+        }
+        [style*="font-weight: bold"],
+        [style*="font-weight:bold"],
+        [style*="font-weight: 700"],
+        [style*="font-weight:700"],
+        [style*="font-weight: bolder"],
+        [style*="font-weight:bolder"] {
+            font-weight: 800 !important;
         }
         
        
@@ -356,13 +380,13 @@ body.single-page{
             left: 50%;
             transform: translate(-50%, -50%) rotate(-45deg);
             font-size: 120px;
-            font-weight: bold;
+            font-weight: 800;
             color: rgba(0, 0, 0, 0.15);
             z-index: 9999;
             pointer-events: none;
             user-select: none;
             white-space: nowrap;
-            font-family: Arial, sans-serif;
+            font-family: 'Karla', Arial, sans-serif;
         }
         
         @media print {
@@ -713,7 +737,7 @@ function generateFlexibleFieldsForAVR(flexibleFields, sectionName) {
       // Check if this field fits in the current row
       if (currentRowColumns + fieldColumns <= 3) {
         html += `
-          <th style="width: 10%;">${field.field_label || ""}</th>
+          <th style="width: 10%; font-weight: normal;">${field.field_label || ""}</th>
           <td colspan="${valueColSpan}">${field.field_value || ""}</td>
         `;
         currentRowColumns += fieldColumns;

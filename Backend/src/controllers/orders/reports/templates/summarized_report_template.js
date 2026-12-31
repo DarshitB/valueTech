@@ -3,6 +3,22 @@ const renderFieldValue = (value) => {
   return String(value).replace(/\r\n/g, "<br>").replace(/\n/g, "<br>").replace(/\r/g, "<br>");
 };
 
+// Karla (OFL license, see src/fonts/Karla-OFL.txt), embedded so PDF needs no internet.
+const KARLA_FONT_BASE64 = require("fs")
+  .readFileSync(require("path").join(__dirname, "../../../../fonts/Karla-Variable.ttf"))
+  .toString("base64");
+
+const stackedSectionBlock = (label, valueHtml, textAttrs = "", headingClass = "") => `
+        <tr class="stack-gap-row stack-block-start">
+            <td colspan="9"></td>
+        </tr>
+        <tr class="stack-heading-row${headingClass ? " " + headingClass : ""}">
+            <th colspan="9">${label || ""}</th>
+        </tr>
+        <tr class="stack-text-row">
+            <td colspan="9"${textAttrs}>${valueHtml || ""}</td>
+        </tr>`;
+
 /** Appendix column headers: use \\n or <br> for manual line breaks (e.g. "Total\\nInvoice\\nCost"). */
 function renderSummarizedTableHeader(header) {
   const trimmed = String(header ?? "").trim();
@@ -482,6 +498,19 @@ function generateSummarizedFlexibleFieldsForSection(flexibleFields, sectionName)
   const isWysiwygFlexSection =
     sectionName === "OVER_ALL_FEED_BACK_OF_THE_INSPECTED";
 
+  if (isWysiwygFlexSection) {
+    return sectionFields
+      .map((field) =>
+        stackedSectionBlock(
+          field.field_label || "",
+          field.field_value || "",
+          ' class="flex-wysiwyg-value"',
+          "flex-field-heading"
+        )
+      )
+      .join("");
+  }
+
   let html = "";
   let i = 0;
 
@@ -517,11 +546,8 @@ function generateSummarizedFlexibleFieldsForSection(flexibleFields, sectionName)
       const { field } = rowFields[k];
       const isLast = k === n - 1;
       const valueColSpan = isLast ? baseValue + remainder : baseValue;
-      const valueTdClass = isWysiwygFlexSection
-        ? ' class="flex-wysiwyg-value"'
-        : "";
-      html += `<td style="font-weight: bold;">${field.field_label || ""}</td>`;
-      html += `<td colspan="${valueColSpan}"${valueTdClass}>${field.field_value || ""}</td>`;
+      html += `<td>${field.field_label || ""}</td>`;
+      html += `<td colspan="${valueColSpan}">${field.field_value || ""}</td>`;
     }
     html += "</tr>";
 
@@ -546,13 +572,20 @@ function generateSummarizedNormalFieldsHTML(
 <html>
 <head>
     <style>
+        @font-face {
+            font-family: 'Karla';
+            src: url(data:font/ttf;base64,${KARLA_FONT_BASE64}) format('truetype');
+            font-weight: 200 800;
+            font-style: normal;
+        }
         @page {
             margin: 0px;
             size: 8.5in 14in;
         }
 
         body {
-            font-family: Arial, sans-serif;
+            font-family: 'Karla', Arial, sans-serif;
+            font-weight: 500;
             padding: 0px;
             margin: 0px;
             box-sizing: border-box;
@@ -593,7 +626,7 @@ function generateSummarizedNormalFieldsHTML(
         }
 
         .footer .page-number .number {
-            font-weight: bold;
+            font-weight: 800;
             color: #000;
         }
 
@@ -712,7 +745,8 @@ function generateSummarizedNormalFieldsHTML(
             text-align: left;
             vertical-align: middle;
         }
-        tfoot .footer-row .page-number { font-weight: bold; color: #000; }
+        tfoot .footer-row .page-number { font-weight: 800; color: #000; }
+        tfoot .footer-row .page-number .page-number-value { font-size: 11px; font-weight: 800; }
         tfoot .footer-row .continue-text { text-align: right; color: #666; }
 
         body.last-page tfoot .footer-row .continue-text,
@@ -734,12 +768,12 @@ function generateSummarizedNormalFieldsHTML(
             .footer .page-number .number::before { content: counter(page); }
             @page { margin: 0; size: 8.5in 14in; }
             .footer .page-number .number { display: inline-block; }
-            .footer .page-number .number::before { content: counter(page); font-weight: bold; color: #000; }
+            .footer .page-number .number::before { content: counter(page); font-weight: 800; color: #000; }
             thead { display: table-header-group; }
             tbody { display: table-row-group; }
             tfoot { display: table-footer-group; }
             tfoot .footer-row { border-top: 1px solid #e0e0e0; }
-            tfoot .footer-row .page-number .page-number-value { display: inline-block; font-size: 10px; font-weight: bold; }
+            tfoot .footer-row .page-number .page-number-value { display: inline-block; font-size: 11px; font-weight: 800; }
             body.last-page tfoot .footer-row .continue-text,
             table.last-page tfoot .footer-row .continue-text { display: none !important; }
             body.single-page tfoot .footer-row { display: none !important; }
@@ -748,15 +782,96 @@ function generateSummarizedNormalFieldsHTML(
 
         th, td {
             border: 1px solid #000;
-            padding: 1.5px;
+            padding: 4px;
             text-align: center;
-            font-size: 9.3px;
+            font-size: 10.5px;
             text-transform: uppercase;
             word-wrap: break-word;
+        }
+        th, b, strong {
+            font-weight: 800;
+        }
+        [style*="font-weight: bold"],
+        [style*="font-weight:bold"],
+        [style*="font-weight: 700"],
+        [style*="font-weight:700"],
+        [style*="font-weight: bolder"],
+        [style*="font-weight:bolder"] {
+            font-weight: 800 !important;
         }
         td.flex-wysiwyg-value {
             text-align: start;
             text-transform: none;
+            white-space: pre-wrap;
+        }
+        td.flex-wysiwyg-value table td,
+        td.flex-wysiwyg-value table th {
+            white-space: normal;
+        }
+        tr.stack-gap-row td {
+            border: none;
+            height: 8px;
+            padding: 0;
+            background: transparent;
+        }
+        tr.stack-heading-row th {
+            background: #eee6ea;
+            text-align: center;
+            font-weight: 800;
+        }
+        tr.stack-heading-row.flex-field-heading th {
+            font-weight: 500;
+        }
+        table.main-table th[colspan="9"] {
+            background-color: #eee6ea;
+        }
+        table.main-table tr.report-title-row th {
+            background: transparent;
+            background-color: transparent;
+        }
+        th,
+        table.main-table td[colspan="9"] {
+            padding-top: 5px;
+            padding-bottom: 5px;
+        }
+        table.main-table tr.stack-gap-row td,
+        table.main-table tr.spacer-row td,
+        table.main-table tr.column-definition-row td {
+            padding: 0;
+        }
+        table.main-table tr.tyre-image-row td,
+        table.main-table tr.signature-row td {
+            padding: 4px;
+        }
+        tr.stack-text-row td {
+            text-align: left;
+            font-weight: 500;
+            text-transform: none;
+            white-space: pre-wrap;
+        }
+        table.main-table tr.stack-text-row + tr.stack-text-row > td {
+            border-top: none;
+            padding-top: 0;
+        }
+        table.main-table tr.stack-text-row:has(+ tr.stack-text-row) > td {
+            padding-bottom: 2px;
+        }
+        table.main-table tr.stack-text-row table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        table.main-table tr[data-stack-table] + tr[data-stack-table-cont] tr[data-repeat-header] {
+            display: none;
+        }
+        table.main-table tr.stack-text-row table td,
+        table.main-table tr.stack-text-row table th {
+            width: auto !important;
+            min-width: 0 !important;
+            max-width: none !important;
+            text-align: start;
+            text-transform: none;
+            vertical-align: top;
+            white-space: normal;
         }
         table.main-table th,
         table.main-table td {
@@ -764,7 +879,8 @@ function generateSummarizedNormalFieldsHTML(
             overflow: hidden;
             overflow-wrap: break-word;
         }
-        table.main-table td.flex-wysiwyg-value {
+        table.main-table td.flex-wysiwyg-value,
+        table.main-table tr.stack-text-row td {
             overflow: visible;
         }
         table.main-table tr.tyre-image-row td,
@@ -784,13 +900,13 @@ function generateSummarizedNormalFieldsHTML(
             left: 50%;
             transform: translate(-50%, -50%) rotate(-45deg);
             font-size: 120px;
-            font-weight: bold;
+            font-weight: 800;
             color: rgba(0, 0, 0, 0.15);
             z-index: 9999;
             pointer-events: none;
             user-select: none;
             white-space: nowrap;
-            font-family: Arial, sans-serif;
+            font-family: 'Karla', Arial, sans-serif;
         }
         @media print {
             .watermark {
@@ -820,10 +936,10 @@ function generateSummarizedNormalFieldsHTML(
         <tr class="spacer-row">
             <td colspan="9" style="height: 225px; border: none; padding: 0;"></td>
         </tr>
-        <tr>
+        <tr class="report-title-row">
             <th colspan="9">${extraData.bank_name}</th>
         </tr>
-        <tr>
+        <tr class="report-title-row">
             <th colspan="9">${formData.valueation_report_for_heading}</th>
         </tr>
         <tr class="general-details-row" data-first-page-only="true">
@@ -934,12 +1050,6 @@ function generateSummarizedNormalFieldsHTML(
             <td>MECHANICAL CONDITION:</td>
             <td colspan="2">${formData.mechanical_condition}</td>
         </tr>
-        <tr>
-            <td>MACHINE COLOUR:</td>
-            <td colspan="3">${formData.machine_colour}</td>
-            <td>COLOR CONDITION:</td>
-            <td colspan="4">${formData.color_condition}</td>
-        </tr>
         ${formData.fix_but_flex_heading_1 && formData.fix_but_flex_value_1 && formData.fix_but_flex_heading_2 && formData.fix_but_flex_value_2
           ? `<tr>
             <td>${formData.fix_but_flex_heading_1}:</td>
@@ -985,6 +1095,12 @@ function generateSummarizedNormalFieldsHTML(
           "COMMENTS_ON_EQUIPMENT_AT_THE_TIME_OF_INSPECTION"
         )}
         <tr>
+            <td>MACHINE COLOUR:</td>
+            <td colspan="3">${formData.machine_colour}</td>
+            <td>COLOR CONDITION:</td>
+            <td colspan="4">${formData.color_condition}</td>
+        </tr>
+        <tr>
             <th>DAMAGES IF ANY:</th>
             <td colspan="8">${formData.damages_if_any ? formData.damages_if_any : "NOT VISIBLE"}</td>
         </tr>
@@ -1027,38 +1143,30 @@ function generateSummarizedNormalFieldsHTML(
             <td>APPRAISER VALUE:</td>
             <td colspan="2">Rs. ${formData.appraiser_value}</td>
         </tr>
-        <tr>
+        <tr class="photo-collage-row">
             <td>NO OF PHOTOGRAPH:</td>
             <td colspan="3">${renderFieldValue(formData.no_of_photograph) ? `${renderFieldValue(formData.no_of_photograph)} PHOTOS` : "-"}</td>
             <td>FAIR MARKET VALUE:</td>
             <th colspan="4">Rs. ${formData.fair_market_value}</th>
         </tr>
-        <tr>
+        <tr class="collage-row">
             <td>NO OF COLLAGE:</td>
             <td colspan="3">${renderFieldValue(formData.no_of_collage) ? `${renderFieldValue(formData.no_of_collage)} COLLAGE` : "-"}</td>
             <td>AMOUNT IN WORDS:</td>
             <th colspan="4">${formData.amount_in_words}</th>
         </tr>
-        <tr>
-            <td>VALUER COMMENTS/REMARKS:</td>
-            <td colspan="8" ${SUMMARIZED_CELL_TEXT_LEFT_ATTR}>${renderFieldValue(formData.valuer_comments_remarks)}</td>
-        </tr>
+        ${stackedSectionBlock("VALUER COMMENTS/REMARKS:", renderFieldValue(formData.valuer_comments_remarks))}
         ${formData.valuer_special_remarks != null && formData.valuer_special_remarks !== ""
-          ? `<tr>
-            <td>VALUER SPECIAL REMARKS:</td>
-            <td colspan="8" ${SUMMARIZED_CELL_TEXT_LEFT_ATTR}>${renderFieldValue(formData.valuer_special_remarks)}</td>
-        </tr>` : ""}
+          ? stackedSectionBlock("VALUER SPECIAL REMARKS:", formData.valuer_special_remarks)
+          : ""}
         ${generateSummarizedFlexibleFieldsForSection(
           formData.flexible_fields || [],
           "OVER_ALL_FEED_BACK_OF_THE_INSPECTED"
         )}
-        <tr>
-            <td>DECLARATION:</td>
-            <td colspan="8" ${SUMMARIZED_CELL_TEXT_LEFT_ATTR}>${renderFieldValue(formData.declaration)}</td>
-        </tr>
-        <tr>
-            <td>DISCLAIMER:</td>
-            <td colspan="8" ${SUMMARIZED_CELL_TEXT_LEFT_ATTR}>${renderFieldValue(formData.disclaimer)}</td>
+        ${stackedSectionBlock("DECLARATION:", renderFieldValue(formData.declaration))}
+        ${stackedSectionBlock("DISCLAIMER:", renderFieldValue(formData.disclaimer))}
+        <tr class="stack-gap-row">
+            <td colspan="9"></td>
         </tr>
         <tr class="tyre-image-row">
             <td colspan="9" style="height:58px; position:relative; overflow: hidden; max-width: 0; text-align: center;">
@@ -1132,6 +1240,8 @@ function generateSummarizedTableAppendixHTML(formData, stampImageBase64) {
   .summary-page {
     page-break-before: always;
     break-before: page;
+    font-family: 'Karla', Arial, sans-serif;
+    font-weight: 500;
   }
   .summary-table {
     margin-top: -30px;
@@ -1146,7 +1256,9 @@ function generateSummarizedTableAppendixHTML(formData, stampImageBase64) {
   .summary-table th, .summary-table td {
     border: 1px solid #111;
     padding: 2px;
-    font-size: 9px;
+    font-size: 10.5px;
+    font-weight: 500;
+    font-family: 'Karla', Arial, sans-serif;
     line-height: 1.3;
     vertical-align: middle;
     word-break: normal;
@@ -1163,6 +1275,9 @@ function generateSummarizedTableAppendixHTML(formData, stampImageBase64) {
   .summary-table .summary-currency-value {
     display: inline-block;
     white-space: nowrap !important;
+  }
+  .summary-table th {
+    font-weight: 800;
   }
   .summary-table thead th {
     text-align: center !important;
@@ -1193,8 +1308,8 @@ function generateSummarizedTableAppendixHTML(formData, stampImageBase64) {
   }
   .summary-table th.summary-title,
   .summary-table td.summary-title {
-    font-size: 10px;
-    font-weight: 700;
+    font-size: 10.5px;
+    font-weight: 800;
     text-align: center !important;
     background:  #e8beda !important;
     color: #000 !important;
@@ -1215,11 +1330,13 @@ function generateSummarizedTableAppendixHTML(formData, stampImageBase64) {
     align-items: center;
     margin-top: 0;
     padding: 8px 10px;
-    font-size: 10px;
-    font-weight: normal;
+    font-size: 11px;
+    font-weight: 500;
   }
-  .summary-page .summary-footer-row .page-number {
-    font-weight: bold;
+  .summary-page .summary-footer-row .page-number,
+  .summary-page .summary-page-number-value {
+    font-weight: 800;
+    font-size: 11px;
     color: #000;
   }
   .summary-page .summary-footer-row .continue-text {
