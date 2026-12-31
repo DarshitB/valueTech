@@ -1,5 +1,9 @@
 const db = require("../../../db");
 const { PROTECTED_ROLE } = require("../../constants/protectedRoles");
+const {
+  canViewOrdersWithoutCategory,
+  hideUncategorizedOrders,
+} = require("../../utils/viewOrderWithoutCategory");
 
 const VIEW_COMMENT_NOTIFICATIONS_PERMISSION = "view_comment_notifications";
 
@@ -197,6 +201,11 @@ const notification = {
         );
       }
 
+      hideUncategorizedOrders(
+        baseNotificationQuery,
+        await canViewOrdersWithoutCategory(user)
+      );
+
       // Apply last_check filter if provided
       if (last_check) {
         const lastCheckDate = new Date(last_check);
@@ -381,6 +390,8 @@ const notification = {
       query = applyPrivilegedSelfActionFilter(query, userId);
     }
 
+    hideUncategorizedOrders(query, await canViewOrdersWithoutCategory(user));
+
     // Use distinct count to avoid duplicates from joins
     const result = await query
       .countDistinct("notifications.id as count")
@@ -481,6 +492,11 @@ const notification = {
           userId
         );
       }
+
+      hideUncategorizedOrders(
+        baseNotificationQuery,
+        await canViewOrdersWithoutCategory(user)
+      );
 
       // STEP 2: Fetch full notification data for all unread (per-user) notifications.
       // No MIN(id) grouping needed — each event has exactly one notification row.
@@ -655,6 +671,11 @@ const notification = {
       );
     }
 
+    hideUncategorizedOrders(
+      baseNotificationQuery,
+      await canViewOrdersWithoutCategory(user)
+    );
+
     // STEP 2: Fetch full notification data (read + unread).
     // Per-user read state comes from user_notification_reads — not the legacy is_read column.
     let query = db("notifications")
@@ -750,7 +771,7 @@ const notification = {
     const notification = await db("notifications")
       .leftJoin("orders", "notifications.order_id", "orders.id")
       .leftJoin("officers", "orders.officer_id", "officers.id")
-      .select("notifications.*", "orders.id as order_id", "orders.created_by", "orders.manager_id", "officers.user_id as officer_user_id")
+      .select("notifications.*", "orders.id as order_id", "orders.created_by", "orders.manager_id", "orders.child_category_id", "officers.user_id as officer_user_id")
       .where("notifications.id", notificationId)
       .whereNull("orders.deleted_at")
       .first();
@@ -813,6 +834,13 @@ const notification = {
 
     if (!hasAccess) {
       return null; // User doesn't have access to this order
+    }
+
+    if (
+      !notification.child_category_id &&
+      !(await canViewOrdersWithoutCategory(user || { role_id: null, role_name: userRole }))
+    ) {
+      return null;
     }
 
     // Insert a per-user read record so only THIS user's notification is marked read.
@@ -909,6 +937,8 @@ const notification = {
       }
       query = applyPrivilegedSelfActionFilter(query, userId);
     }
+
+    hideUncategorizedOrders(query, await canViewOrdersWithoutCategory(user));
 
     // Get notification IDs that match the permission filters
     const notificationIds = await query.select("notifications.id");

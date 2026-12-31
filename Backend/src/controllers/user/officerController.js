@@ -58,24 +58,38 @@ exports.create = async (req, res, next) => {
       linked_authorities = [],
     } = req.body;
 
+    const trimmedMobile =
+      mobile === undefined || mobile === null ? "" : String(mobile).trim();
+    const normalizedMobile = trimmedMobile === "" ? null : trimmedMobile;
+
     if (
       !name ||
       !email ||
-      !mobile ||
       !role_id ||
       !department.length ||
       !password ||
       !branch_id
     ) {
       throw new BadRequestError(
-        "Name, email, contact number, role_id, department, password, and branch_id are required."
+        "Name, email, role_id, department, password, and branch_id are required."
       );
     }
 
-    // Check if email or mobile already exists for an active user (deleted users don't block)
-    const existing = await User.findByEmailAndMobile(email, mobile);
-    if (existing) {
+    if (normalizedMobile && !/^[0-9]{10}$/.test(normalizedMobile)) {
+      throw new BadRequestError("Mobile number must be 10 digits.");
+    }
+
+    // Check email, and mobile only when a number is present. Empty mobile must
+    // not match other officers whose mobile is blank.
+    const existingEmail = await User.findByEmail(email);
+    if (existingEmail) {
       throw new ConflictError("Email or mobile already exists.");
+    }
+    if (normalizedMobile) {
+      const existingMobile = await User.findByMobile(normalizedMobile);
+      if (existingMobile) {
+        throw new ConflictError("Email or mobile already exists.");
+      }
     }
     // If a deleted user has this email, free it so we can use it
     const trimmedEmail = String(email).trim().toLowerCase();
@@ -99,7 +113,7 @@ exports.create = async (req, res, next) => {
       {
         name,
         email,
-        mobile,
+        mobile: normalizedMobile,
         password: hash,
         role_id,
         city_id: city_id || null,
@@ -165,7 +179,7 @@ exports.create = async (req, res, next) => {
       ...officer,
       name,
       email,
-      mobile,
+      mobile: user.mobile,
       created_by: creator?.name || null,
       branch_name: branch?.name || null,
       role_name: role?.name || null,
@@ -229,10 +243,18 @@ exports.update = async (req, res, next) => {
         });
       }
     }
+    const mobileProvided = Object.prototype.hasOwnProperty.call(req.body, "mobile");
+    const trimmedMobile =
+      mobile === undefined || mobile === null ? "" : String(mobile).trim();
+    const normalizedMobile = trimmedMobile === "" ? null : trimmedMobile;
+
+    if (mobileProvided && normalizedMobile && !/^[0-9]{10}$/.test(normalizedMobile)) {
+      throw new BadRequestError("Mobile number must be 10 digits.");
+    }
+
     // Check if mobile is used by another user
-    if (mobile) {
-      const trimmedMobile = mobile.trim();
-      const existingMobile = await User.findByMobile(trimmedMobile);
+    if (mobileProvided && normalizedMobile) {
+      const existingMobile = await User.findByMobile(normalizedMobile);
       if (existingMobile && existingMobile.id !== user.id) {
         throw new ConflictError("Mobile already in use");
       }
@@ -255,10 +277,12 @@ exports.update = async (req, res, next) => {
     const userUpdatePayload = {
       name,
       email,
-      mobile,
       role_id,
       city_id,
     };
+    if (mobileProvided) {
+      userUpdatePayload.mobile = normalizedMobile;
+    }
     if (hasValidCreatedBy) {
       userUpdatePayload.created_by = createdById;
     }

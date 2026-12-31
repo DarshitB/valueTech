@@ -7,6 +7,10 @@ const {
   buildFilterOptions,
 } = require("../../utils/orderListQueryHelpers");
 const { computeR2CoverageForOrders } = require("../../utils/r2CoverageHelper");
+const {
+  canViewOrdersWithoutCategory,
+  applyDepartmentAndUncategorizedFilter,
+} = require("../../utils/viewOrderWithoutCategory");
 
 const VALID_R2_STATE_FILTERS = new Set(["full", "partial", "remaining"]);
 
@@ -488,6 +492,7 @@ const order = {
     // Additional department-based filtering:
     // - Officer-type roles (BANK OFFICER / BANK AUTHORITY / CREDIT HEAD) use officer_categories
     // - Other roles (e.g. manager, telecaller, etc.) use user_categories
+    const canViewWithoutCategory = await canViewOrdersWithoutCategory(user);
     if (
       roleName.includes("BANK OFFICER") ||
       roleName.includes("BANK AUTHORITY") ||
@@ -496,18 +501,18 @@ const order = {
       const departmentCategoryIds = await getOfficerDepartmentCategoryIds(
         user.id
       );
-
-      if (departmentCategoryIds.length > 0) {
-        baseQuery.whereIn("category.id", departmentCategoryIds);
-      }
-      // If officer has no departments, do not apply any extra category filter
+      applyDepartmentAndUncategorizedFilter(
+        baseQuery,
+        departmentCategoryIds,
+        canViewWithoutCategory
+      );
     } else {
       const departmentCategoryIds = await getUserDepartmentCategoryIds(user.id);
-
-      if (departmentCategoryIds.length > 0) {
-        baseQuery.whereIn("category.id", departmentCategoryIds);
-      }
-      // If user has no departments, do not apply any extra category filter
+      applyDepartmentAndUncategorizedFilter(
+        baseQuery,
+        departmentCategoryIds,
+        canViewWithoutCategory
+      );
     }
 
     // For MANAGER roles, exclude orders with current_status_id >= 8
@@ -578,6 +583,7 @@ const order = {
         .whereNull("orders.manager_id");
     }
 
+    const canViewWithoutCategory = await canViewOrdersWithoutCategory(user);
     if (
       roleName.includes("BANK OFFICER") ||
       roleName.includes("BANK AUTHORITY") ||
@@ -586,16 +592,18 @@ const order = {
       const departmentCategoryIds = await getOfficerDepartmentCategoryIds(
         user.id
       );
-
-      if (departmentCategoryIds.length > 0) {
-        baseQuery.whereIn("category.id", departmentCategoryIds);
-      }
+      applyDepartmentAndUncategorizedFilter(
+        baseQuery,
+        departmentCategoryIds,
+        canViewWithoutCategory
+      );
     } else {
       const departmentCategoryIds = await getUserDepartmentCategoryIds(user.id);
-
-      if (departmentCategoryIds.length > 0) {
-        baseQuery.whereIn("category.id", departmentCategoryIds);
-      }
+      applyDepartmentAndUncategorizedFilter(
+        baseQuery,
+        departmentCategoryIds,
+        canViewWithoutCategory
+      );
     }
 
     if (roleName.includes("MANAGER")) {
@@ -971,10 +979,14 @@ const order = {
       }
     }
 
-    // Department-based access check:
-    // - Officer-type roles use officer_categories
-    // - Other roles use user_categories
-    if (
+    // No category: only developer_admin, or a role with view_order_without_category.
+    // With a category: keep the current department check.
+    const canViewWithoutCategory = await canViewOrdersWithoutCategory(user);
+    if (!order.child_category_id) {
+      if (!canViewWithoutCategory) {
+        return null;
+      }
+    } else if (
       roleName.includes("BANK OFFICER") ||
       roleName.includes("BANK AUTHORITY") ||
       roleName.includes("CREDIT HEAD")
@@ -989,7 +1001,6 @@ const order = {
       ) {
         return null;
       }
-      // If officer has no departments, do not block access based on category
     } else {
       const departmentCategoryIds = await getUserDepartmentCategoryIds(user.id);
 
@@ -999,7 +1010,6 @@ const order = {
       ) {
         return null;
       }
-      // If user has no departments, do not block access based on category
     }
 
     // Get status history for this order

@@ -2,6 +2,9 @@ const db = require("../../db");
 const Notification = require("../models/notifications/notification");
 const OrderStatusHistory = require("../models/orders/orderStatusHistory");
 const { PROTECTED_ROLE } = require("../constants/protectedRoles");
+const {
+  canViewOrdersWithoutCategory,
+} = require("./viewOrderWithoutCategory");
 
 /**
  * Determine which users should receive notifications for an order activity
@@ -20,6 +23,7 @@ async function getUsersToNotify(orderId, activityUserId) {
       "orders.manager_id",
       "orders.officer_id",
       "orders.field_verifier_id",
+      "orders.child_category_id",
       "officers.user_id as officer_user_id",
       "bank.id as bank_id"
     )
@@ -180,8 +184,17 @@ async function getUsersToNotify(orderId, activityUserId) {
 async function canUserSeeOrder(user, order) {
   const roleName = (user.role_name || "").toLowerCase();
 
-  // Super Admin and Developer Admin can see all - NO RESTRICTIONS
-  if (roleName === "developer_admin" || roleName.includes("developer admin") || roleName.includes("super admin")) {
+  // Developer Admin can see all - NO RESTRICTIONS
+  if (roleName === "developer_admin" || roleName.includes("developer admin")) {
+    return true;
+  }
+
+  if (!order.child_category_id && !(await canViewOrdersWithoutCategory(user))) {
+    return false;
+  }
+
+  // Super Admin can see categorized orders. No-category needs the permission above.
+  if (roleName.includes("super admin")) {
     return true;
   }
 

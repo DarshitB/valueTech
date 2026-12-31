@@ -480,7 +480,7 @@ function Officers() {
         roles.find((r) => r.name === officer.role_name)?.id?.toString() || "",
       department: (officer.departments || []).map((d) => d.id),
       branch_id: officer.branch_id,
-      mobile: officer.mobile,
+      mobile: officer.mobile || "",
       email: officer.email,
       password: "",
       confirm_password: "",
@@ -497,7 +497,8 @@ function Officers() {
     if (!formData.name.trim()) return toast.error("Name is required.");
     if (!formData.email.trim() || !emailRegex.test(formData.email))
       return toast.error("Valid email is required.");
-    if (!formData.mobile || !mobileRegex.test(formData.mobile))
+    const mobileValue = (formData.mobile || "").trim();
+    if (mobileValue && !mobileRegex.test(mobileValue))
       return toast.error("Mobile number must be 10 digits.");
     if (!formData.role_id) return toast.error("Role is required.");
     if (!formData.branch_id) return toast.error("Branch is required.");
@@ -518,7 +519,7 @@ function Officers() {
       role_id: parseInt(formData.role_id),
       department: formData.department,
       branch_id: parseInt(formData.branch_id),
-      mobile: formData.mobile,
+      mobile: mobileValue || null,
       email: formData.email,
       linked_authorities: formData.linked_authorities,
     };
@@ -556,7 +557,12 @@ function Officers() {
   };
 
   const handleMobileBlur = async () => {
-    const mobile = formData.mobile;
+    const mobile = formData.mobile || "";
+
+    if (!mobile) {
+      setMobileError(null);
+      return;
+    }
 
     if (mobile.length !== 10) {
       setMobileError(null);
@@ -1088,7 +1094,7 @@ function Officers() {
                       }`}
                       maxLength={10}
                       inputMode="numeric"
-                      value={formData.mobile}
+                      value={formData.mobile || ""}
                       onChange={(e) => {
                         const value = e.target.value;
 
